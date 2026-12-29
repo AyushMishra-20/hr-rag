@@ -1,0 +1,260 @@
+"""Usage: python answer.py "your question"   or   python answer.py --eval   or   python answer.py --eval-extra"""
+import csv
+import json
+import os
+import sys
+import time
+from pydantic import BaseModel
+from search import search
+
+# Current low-latency Gemini 3 model with Free Tier support (per ai.google.dev docs).
+MODEL = "gemini-3.5-flash-lite"
+TOP_K = 5
+# Pause between eval questions to stay within free-tier rate limits
+# (each question makes 1 embedding call + 1 generation call).
+DELAY_SECONDS = 6
+# Retry settings for transient Gemini API errors.
+RETRYABLE_STATUS_CODES = {429, 503}
+MAX_RETRIES = 3
+RETRY_BASE_SECONDS = 2
+
+NOT_FOUND_MESSAGE = "This information was not found in the HR policies. Please contact HR."
+
+SYSTEM_INSTRUCTION = (
+    "You are an HR policy assistant for Nimbus Tech Pvt. Ltd.\n"
+    "Answer the user's question using only the rules written in the provided policy sections.\n"
+    "Rules:\n"
+    "- Employees use everyday words that may not appear in the policy. Before setting "
+    "found=false, check whether the activity or situation asked about is a kind of "
+    "something a section regulates. If it is, set found=true and state that rule.\n"
+    "- You may apply a policy's broader term or general rule to a specific everyday case "
+    "that clearly falls under it (for example, paraphrases or specific instances of a "
+    'general category stated with words like "any" or "all").\n'
+    "- Never invent rules, numbers, exceptions, or conditions that are not written in the "
+    "sections. Do not use outside knowledge about company policies.\n"
+    "- If the question mentions a detail (such as a specific time or circumstance) that the "
+    "written rule does not treat separately, state what the general written rule requires "
+    "without guessing unstated exceptions.\n"
+    "- Keep the answer concise, direct, and accurate.\n"
+    "- If the provided sections cover the question, set found=true and put the exact "
+    "section IDs (for example: leave_policy#2) that support your answer in cited_ids.\n"
+    "- If no provided section covers the rule or topic asked about, set found=false, "
+    "set cited_ids=[], and set answer to: "
+    f"'{NOT_FOUND_MESSAGE}'"
+)
+
+
+class PolicyAnswer(BaseModel):
+    """Structured output returned by Gemini so citations can be verified in code."""
+    found: bool
+    answer: str
+    cited_ids: list[str]
+
+
+class ServiceUnavailableError(RuntimeError):
+    """Raised when a Gemini API call fails; never treated as 'not found in policies'."""
+
+
+def format_api_error(err):
+    """Return a short, friendly message without tracebacks, raw JSON, or secrets."""
+    if err.code == 429:
+        return "Gemini API rate limit reached (429). Please wait a moment and try again."
+    if err.code == 503:
+        return "Gemini API is temporarily unavailable (503). Please try again shortly."
+    return f"Gemini API error ({err.code}). Please check your API settings and try again."
+
+
+def call_with_retry(fn, *args, max_retries=MAX_RETRIES, base_delay=RETRY_BASE_SECONDS, **kwargs):
+    """Retry transient 429/503 Gemini API errors with increasing delays."""
+    from google.genai import errors
+
+    for attempt in range(max_retries + 1):
+        try:
+            return fn(*args, **kwargs)
+        except errors.APIError as err:
+            if err.code in RETRYABLE_STATUS_CODES and attempt < max_retries:
+                wait = base_delay * (2 ** attempt)
+                print(
+                    f"Gemini API returned {err.code}. "
+                    f"Retrying in {wait}s ({attempt + 1}/{max_retries})...",
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+            else:
+                raise ServiceUnavailableError(format_api_error(err)) from err
+
+
+def require_api_key():
+    """Fail fast if GEMINI_API_KEY is missing, without ever printing its value."""
+    if not os.getenv("GEMINI_API_KEY"):
+        raise SystemExit(
+            "GEMINI_API_KEY is not set. "
+            'Set it first (PowerShell: $env:GEMINI_API_KEY="your-key").'
+        )
+
+
+def format_context(hits):
+    """Format retrieved sections with their exact IDs and metadata for the prompt."""
+    blocks = []
+    for hit in hits:
+        blocks.append(
+            f"[ID: {hit['id']} | Document: {hit['title']} | "
+            f"Section: {hit['section']} | Page: {hit['page']}]\n{hit['text']}"
+        )
+    return "\n\n".join(blocks)
+
+
+def format_citation(hit):
+    """Format a retrieved section's metadata as a human-readable citation."""
+    return f"{hit['title']}, section {hit['section']}, page {hit['page']}"
+
+
+def build_citations(cited_ids, hits):
+    """Map model-returned section IDs to verified citations from retrieved hits."""
+    hits_by_id = {hit["id"]: hit for hit in hits}
+    citations = []
+    seen = set()
+    for section_id in cited_ids:
+        if section_id in hits_by_id and section_id not in seen:
+            citations.append(format_citation(hits_by_id[section_id]))
+            seen.add(section_id)
+    return citations
+
+
+def generate_answer(question, hits, client):
+    """Ask Gemini to answer the question using only the formatted policy sections."""
+    from google.genai import types
+
+    prompt = (
+        f"Policy sections:\n\n{format_context(hits)}\n\n"
+        f"Question: {question}"
+    )
+    # Per official Gemini 3 docs, keep temperature at default (omitted = 1.0)
+    # and use thinking_level="low" so the model can lightly reason when matching
+    # paraphrases or specific cases to broader policy rules.
+    response = client.models.generate_content(
+        model=MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
+            response_mime_type="application/json",
+            response_schema=PolicyAnswer,
+            thinking_config=types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.LOW
+            ),
+        ),
+    )
+    return PolicyAnswer.model_validate_json(response.text)
+
+
+def answer_question(question, k=TOP_K, client=None):
+    """Retrieve matching policy sections and return a grounded answer with citations."""
+    require_api_key()
+
+    hits = call_with_retry(search, question, k=k)
+    if not hits:
+        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "found": False}
+
+    if client is None:
+        from google import genai
+        client = genai.Client()
+
+    parsed = call_with_retry(generate_answer, question, hits, client)
+    citations = build_citations(parsed.cited_ids, hits)
+
+    # Guarantee unanswerable or unsupported responses always direct to HR with no citation.
+    if not parsed.found or not citations:
+        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "found": False}
+
+    return {"answer": parsed.answer.strip(), "citations": citations, "found": True}
+
+
+def evaluate(delay_seconds=DELAY_SECONDS, output_path="eval/results.csv",
+             questions_path="eval/questions.json"):
+    """Run all evaluation questions and save results to CSV, pausing between calls."""
+    require_api_key()
+
+    from google import genai
+    client = genai.Client()
+
+    with open(questions_path, encoding="utf-8") as f:
+        questions = json.load(f)
+
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    fieldnames = [
+        "id",
+        "question",
+        "answerable",
+        "status",
+        "expected_answer",
+        "actual_answer",
+        "citations",
+    ]
+
+    error_count = 0
+    with open(output_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        f.flush()
+        for index, q in enumerate(questions):
+            print(f"[{index + 1}/{len(questions)}] {q['question']}")
+            try:
+                result = answer_question(q["question"], client=client)
+                status = "ANSWERED" if result["found"] else "NOT_FOUND"
+                actual_answer = result["answer"]
+                citations = "; ".join(result["citations"])
+            except ServiceUnavailableError as err:
+                error_count += 1
+                print(f"  ERROR: {err}", file=sys.stderr)
+                status = "ERROR"
+                actual_answer = f"ERROR: {err}"
+                citations = ""
+
+            writer.writerow({
+                "id": q["id"],
+                "question": q["question"],
+                "answerable": q["answerable"],
+                "status": status,
+                "expected_answer": q["expected_answer"],
+                "actual_answer": actual_answer,
+                "citations": citations,
+            })
+            # Persist each row immediately so progress is saved if a later call fails.
+            f.flush()
+            if index < len(questions) - 1:
+                time.sleep(delay_seconds)
+
+    if error_count:
+        label = "error" if error_count == 1 else "errors"
+        print(f"Saved {len(questions)} results to {output_path} ({error_count} {label})")
+    else:
+        print(f"Saved {len(questions)} results to {output_path}")
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+
+    if sys.argv[1] == "--eval":
+        evaluate()
+    elif sys.argv[1] == "--eval-extra":
+        evaluate(
+            questions_path="eval/extra_questions.json",
+            output_path="eval/extra_results.csv",
+        )
+    else:
+        question = " ".join(sys.argv[1:])
+        try:
+            result = answer_question(question)
+        except ServiceUnavailableError as err:
+            print(err, file=sys.stderr)
+            raise SystemExit(1)
+        print(result["answer"])
+        if result["citations"]:
+            print("\nSources:")
+            for citation in result["citations"]:
+                print(f"- {citation}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+id,question,answerable,status,expected_answer,actual_answer,citations
+21,Can I paste customer emails into ChatGPT to draft a reply?,True,ANSWERED,"No. Company and client information must not be shared outside the company, including on public AI tools, without approval.","Company and client information must not be shared outside the company, including on public AI tools, without approval.","Code Of Conduct, section 4, page 1"
+22,"If I work from a cafe on a remote day, can I connect to its free Wi-Fi?",True,ANSWERED,"Only with VPN, and only on a company laptop for company data.",Public Wi-Fi must not be used without VPN.,"Wfh Policy, section 5, page 1"
+23,Do I get compensatory off if I work on a Saturday?,False,NOT_FOUND,Not covered in the policies. Contact HR.,This information was not found in the HR policies. Please contact HR.,
+24,Can I work remotely from another country for a month?,False,NOT_FOUND,Not covered in the policies. Contact HR.,This information was not found in the HR policies. Please contact HR.,
