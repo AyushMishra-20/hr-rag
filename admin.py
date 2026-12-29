@@ -35,6 +35,20 @@ def require_admin(user):
         raise PermissionError("HR admin access required.")
 
 
+def is_hosted_demo():
+    """Return True when HOSTED_DEMO mode is enabled via environment."""
+    return os.getenv("HOSTED_DEMO", "").strip().lower() in ("true", "1", "yes")
+
+
+def require_not_hosted_demo(hosted_demo=None):
+    """Block policy mutations and re-indexing in hosted demo mode."""
+    active = is_hosted_demo() if hosted_demo is None else bool(hosted_demo)
+    if active:
+        raise PermissionError(
+            "Policy upload, replace, delete, and re-index are disabled in hosted demo mode."
+        )
+
+
 def _section_hash(text):
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
 
@@ -113,9 +127,12 @@ def list_policies(user, data_dir=DEFAULT_DATA_DIR):
     return items
 
 
-def save_policy_pdf(user, filename, content, replace=False, data_dir=DEFAULT_DATA_DIR):
+def save_policy_pdf(
+    user, filename, content, replace=False, data_dir=DEFAULT_DATA_DIR, hosted_demo=None
+):
     """Validate and atomically save/replace a policy PDF (admin only)."""
     require_admin(user)
+    require_not_hosted_demo(hosted_demo)
     validate_pdf_upload(filename, content)
     target_path = _safe_policy_path(filename, data_dir)
     if os.path.exists(target_path) and not replace:
@@ -126,9 +143,10 @@ def save_policy_pdf(user, filename, content, replace=False, data_dir=DEFAULT_DAT
     return target_path
 
 
-def delete_policy_pdf(user, filename, data_dir=DEFAULT_DATA_DIR):
+def delete_policy_pdf(user, filename, data_dir=DEFAULT_DATA_DIR, hosted_demo=None):
     """Delete a policy PDF safely inside data_dir (admin only)."""
     require_admin(user)
+    require_not_hosted_demo(hosted_demo)
     target_path = _safe_policy_path(filename, data_dir)
     if not os.path.exists(target_path):
         raise FileNotFoundError(f"Policy '{filename}' was not found.")
@@ -192,17 +210,13 @@ def _default_embed_fn(texts, titles):
     return call_with_retry(embed, texts, titles=titles)
 
 
-def reindex_policies(
-    user,
+def _build_index(
     data_dir=DEFAULT_DATA_DIR,
     db_client=None,
     collection_name=None,
     embed_fn=None,
     rules_path=DEFAULT_RULES_PATH,
 ):
-    """Safely re-index all policy PDFs; keeps the old index intact on any failure."""
-    require_admin(user)
-
     pdf_paths = sorted(glob.glob(os.path.join(data_dir, "*.pdf")))
     chunks = [section for path in pdf_paths for section in read_sections(path)]
     if not chunks:
@@ -265,6 +279,57 @@ def reindex_policies(
         new_sections, previous_texts, rules_path=rules_path
     )
     return {"section_count": len(chunks), **sync_info}
+
+
+def reindex_policies(
+    user,
+    data_dir=DEFAULT_DATA_DIR,
+    db_client=None,
+    collection_name=None,
+    embed_fn=None,
+    rules_path=DEFAULT_RULES_PATH,
+    hosted_demo=None,
+):
+    """Safely re-index all policy PDFs; keeps the old index intact on any failure."""
+    require_admin(user)
+    require_not_hosted_demo(hosted_demo)
+    return _build_index(
+        data_dir=data_dir,
+        db_client=db_client,
+        collection_name=collection_name,
+        embed_fn=embed_fn,
+        rules_path=rules_path,
+    )
+
+
+def ensure_index_ready(
+    data_dir=DEFAULT_DATA_DIR,
+    db_client=None,
+    collection_name=None,
+    embed_fn=None,
+    rules_path=DEFAULT_RULES_PATH,
+):
+    """Build the search index on startup only if the target collection is missing or empty."""
+    if db_client is None:
+        import chromadb
+        db_client = chromadb.PersistentClient(path=DEFAULT_CHROMA_DIR)
+    if collection_name is None:
+        collection_name = "hr_gemini" if os.getenv("GEMINI_API_KEY") else "hr_offline"
+
+    existing_names = {c.name for c in db_client.list_collections()}
+    if collection_name in existing_names:
+        count = db_client.get_collection(collection_name).count()
+        if count > 0:
+            return {"built": False, "section_count": count}
+
+    summary = _build_index(
+        data_dir=data_dir,
+        db_client=db_client,
+        collection_name=collection_name,
+        embed_fn=embed_fn,
+        rules_path=rules_path,
+    )
+    return {"built": True, **summary}
 
 
 def list_access_rules(user, rules_path=DEFAULT_RULES_PATH):

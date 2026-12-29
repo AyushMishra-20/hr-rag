@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from admin import (
     DEFAULT_LOG_DIR,
     delete_policy_pdf,
+    ensure_index_ready,
     list_access_rules,
     list_pending_sections,
     list_policies,
@@ -25,7 +26,14 @@ from answer import (
     answer_question,
     call_with_retry,
 )
-from auth import DEFAULT_USERS_PATH, authenticate, format_user_profile
+from auth import (
+    DEFAULT_USERS_PATH,
+    authenticate,
+    format_user_profile,
+    normalize_user_record,
+)
+
+DEFAULT_HOSTED_MAX_QUESTIONS = 10
 
 SUGGESTED_QUESTIONS = [
     "How many casual leaves do full-time employees get in a year?",
@@ -71,6 +79,70 @@ class RewriteDecision(BaseModel):
 def has_api_key():
     """Return True if GEMINI_API_KEY is set, without ever printing or exposing it."""
     return bool(os.getenv("GEMINI_API_KEY"))
+
+
+def _safe_get_secret(secrets, key, default=None):
+    """Safely read a Streamlit secret without failing when secrets.toml is absent."""
+    if secrets is None:
+        return default
+    try:
+        if key in secrets:
+            return secrets[key]
+        return default
+    except (KeyError, FileNotFoundError):
+        return default
+    except Exception as exc:
+        if exc.__class__.__name__ == "StreamlitSecretNotFoundError":
+            return default
+        raise
+
+
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes")
+
+
+def sync_gemini_key_from_secrets(secrets):
+    """Load GEMINI_API_KEY from Streamlit secrets only if not already set in env."""
+    if os.getenv("GEMINI_API_KEY"):
+        return
+    key = _safe_get_secret(secrets, "GEMINI_API_KEY")
+    if isinstance(key, str) and key.strip():
+        os.environ["GEMINI_API_KEY"] = key.strip()
+
+
+def get_secrets_users(secrets):
+    """Load demo users from Streamlit secrets as normalized plain dicts, or None."""
+    raw_users = _safe_get_secret(secrets, "users")
+    if not raw_users:
+        return None
+    return {
+        username: normalize_user_record(dict(record))
+        for username, record in raw_users.items()
+    }
+
+
+def get_hosted_demo_setting(secrets):
+    """Return hosted demo mode flag (env overrides secrets; defaults to False)."""
+    env_val = os.getenv("HOSTED_DEMO")
+    if env_val is not None:
+        return _parse_bool(env_val)
+    secret_val = _safe_get_secret(secrets, "HOSTED_DEMO", False)
+    active = _parse_bool(secret_val)
+    if active:
+        os.environ["HOSTED_DEMO"] = "true"
+    return active
+
+
+def get_max_questions_per_session(secrets, hosted_demo=False):
+    """Return per-session question cap (default 10 in hosted demo, unlimited locally)."""
+    raw = os.getenv("MAX_QUESTIONS_PER_SESSION")
+    if raw is None:
+        raw = _safe_get_secret(secrets, "MAX_QUESTIONS_PER_SESSION")
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_HOSTED_MAX_QUESTIONS if hosted_demo else None
+    return int(raw)
 
 
 def format_recent_history(messages, max_messages=MAX_HISTORY_MESSAGES):
@@ -145,8 +217,25 @@ def logout_user(session_state):
     reset_chat(session_state)
 
 
-def ask_assistant(question, history, client=None, user=None, log_dir=DEFAULT_LOG_DIR):
+def ask_assistant(
+    question,
+    history,
+    client=None,
+    user=None,
+    log_dir=DEFAULT_LOG_DIR,
+    max_questions=None,
+    question_count=0,
+):
     """Handle one chat turn and return either an assistant message or an error message."""
+    if max_questions is not None and question_count >= max_questions:
+        return {
+            "role": "error",
+            "content": (
+                f"Session question limit reached ({max_questions}). "
+                "Please refresh the page later to start a new session."
+            ),
+        }
+
     if not has_api_key():
         return {"role": "error", "content": MISSING_KEY_MESSAGE}
 
@@ -241,10 +330,10 @@ def _render_message(st, message, index=0, user=None):
                 st.rerun()
 
 
-def _render_login(st):
+def _render_login(st, secrets_users=None):
     """Render the demo login form without storing or showing any passwords."""
     st.subheader("Demo Login")
-    if not os.path.exists(DEFAULT_USERS_PATH):
+    if not os.path.exists(DEFAULT_USERS_PATH) and not secrets_users:
         st.warning(
             "Demo users file (`users.json`) was not found. "
             "Run `python setup_users.py` first to set hashed demo passwords."
@@ -257,7 +346,7 @@ def _render_login(st):
         submitted = st.form_submit_button("Sign in", use_container_width=True)
 
     if submitted:
-        user = authenticate(username.strip(), password)
+        user = authenticate(username.strip(), password, fallback_users=secrets_users)
         if user:
             set_logged_in_user(st.session_state, user)
             st.rerun()
@@ -274,7 +363,7 @@ def _render_login(st):
         )
 
 
-def _render_admin_page(st, current_user):
+def _render_admin_page(st, current_user, hosted_demo=False):
     """Render HR-admin-only management console (also enforced in backend)."""
     if not current_user or current_user.get("role") != "hr_admin":
         st.error("HR admin access required.")
@@ -286,6 +375,11 @@ def _render_admin_page(st, current_user):
     )
 
     with tab_policies:
+        if hosted_demo:
+            st.info(
+                "Hosted demo mode: policy upload, replace, delete, and re-index are disabled."
+            )
+
         policies = list_policies(current_user)
         st.markdown("**Current policy PDFs**")
         if policies:
@@ -293,18 +387,20 @@ def _render_admin_page(st, current_user):
                 col_name, col_size, col_del = st.columns([5, 2, 2])
                 col_name.write(item["filename"])
                 col_size.caption(f"{item['size_bytes'] / 1024:.1f} KB")
-                if col_del.button("Delete", key=f"del_{item['filename']}"):
+                if col_del.button(
+                    "Delete", key=f"del_{item['filename']}", disabled=hosted_demo
+                ):
                     st.session_state["confirm_delete"] = item["filename"]
         else:
             st.info("No policy PDFs found in `data/`.")
 
         pending_del = st.session_state.get("confirm_delete")
-        if pending_del:
+        if pending_del and not hosted_demo:
             st.warning(f"Confirm deleting `{pending_del}`? Remember to re-index afterwards.")
             c1, c2 = st.columns(2)
             if c1.button("Confirm delete", key="confirm_del_yes"):
                 try:
-                    delete_policy_pdf(current_user, pending_del)
+                    delete_policy_pdf(current_user, pending_del, hosted_demo=hosted_demo)
                     st.session_state.pop("confirm_delete", None)
                     st.success(f"Deleted `{pending_del}`. Click Re-index to update the index.")
                     st.rerun()
@@ -316,15 +412,18 @@ def _render_admin_page(st, current_user):
 
         st.divider()
         st.markdown("**Upload or replace a policy PDF**")
-        uploaded = st.file_uploader("Choose a PDF file", type=["pdf"])
-        replace_existing = st.checkbox("Replace existing file if same name")
-        if st.button("Save PDF", disabled=uploaded is None):
+        uploaded = st.file_uploader("Choose a PDF file", type=["pdf"], disabled=hosted_demo)
+        replace_existing = st.checkbox(
+            "Replace existing file if same name", disabled=hosted_demo
+        )
+        if st.button("Save PDF", disabled=hosted_demo or uploaded is None):
             try:
                 save_policy_pdf(
                     current_user,
                     uploaded.name,
                     uploaded.getvalue(),
                     replace=replace_existing,
+                    hosted_demo=hosted_demo,
                 )
                 st.success(f"Saved `{uploaded.name}`. Click Re-index to update the index.")
                 st.rerun()
@@ -337,10 +436,10 @@ def _render_admin_page(st, current_user):
             "Validates embeddings and stages updates before modifying the live index. "
             "New or changed sections are hidden from employees until reviewed."
         )
-        if st.button("Re-index policies", type="primary"):
+        if st.button("Re-index policies", type="primary", disabled=hosted_demo):
             try:
                 with st.spinner("Re-indexing policies..."):
-                    summary = reindex_policies(current_user)
+                    summary = reindex_policies(current_user, hosted_demo=hosted_demo)
                 st.success(f"Re-indexed {summary['section_count']} sections.")
                 if summary["pending_ids"]:
                     st.warning(
@@ -460,18 +559,39 @@ def main():
     st.title("HR Policy Assistant")
     st.caption("Nimbus Tech Pvt. Ltd. (fictional policies) — answers strictly from policy PDFs.")
 
+    # Load optional Streamlit Cloud secrets without overriding local env or users.json.
+    sync_gemini_key_from_secrets(st.secrets)
+    hosted_demo = get_hosted_demo_setting(st.secrets)
+    max_questions = get_max_questions_per_session(st.secrets, hosted_demo=hosted_demo)
+    secrets_users = get_secrets_users(st.secrets)
+
     if "messages" not in st.session_state:
         st.session_state.messages = []
+    if "question_count" not in st.session_state:
+        st.session_state.question_count = 0
 
     current_user = st.session_state.get("user")
     if not current_user:
-        _render_login(st)
+        _render_login(st, secrets_users=secrets_users)
         return
+
+    # Build ChromaDB index on startup only if missing/empty and an API key is configured.
+    if has_api_key():
+        @st.cache_resource(show_spinner="Building search index for first run...")
+        def _init_index():
+            return ensure_index_ready()
+
+        try:
+            _init_index()
+        except Exception as exc:
+            st.error(f"Could not initialize the search index: {exc}")
 
     with st.sidebar:
         st.subheader("Signed in as")
         st.markdown(f"**{current_user['display_name']}** (`{current_user['username']}`)")
         st.caption(f"{format_user_profile(current_user)}, role={current_user['role']}")
+        if max_questions is not None:
+            st.caption(f"Questions used: {st.session_state.question_count} / {max_questions}")
 
         # Admin navigation shown only to hr_admin; backend also enforces role.
         if current_user.get("role") == "hr_admin":
@@ -495,12 +615,12 @@ def main():
             st.rerun()
         st.divider()
         st.caption(
-            "Reads `GEMINI_API_KEY` from your environment. "
+            "Reads `GEMINI_API_KEY` from your environment or Streamlit secrets. "
             "Keys are never stored, displayed, or logged."
         )
 
     if st.session_state.get("page") == "Admin":
-        _render_admin_page(st, current_user)
+        _render_admin_page(st, current_user, hosted_demo=hosted_demo)
         return
 
     if not has_api_key():
@@ -528,10 +648,18 @@ def main():
         with st.chat_message("user"):
             st.markdown(prompt)
         with st.spinner("Searching HR policies..."):
-            reply = ask_assistant(prompt, prior_history, user=current_user)
+            reply = ask_assistant(
+                prompt,
+                prior_history,
+                user=current_user,
+                max_questions=max_questions,
+                question_count=st.session_state.question_count,
+            )
 
         st.session_state.messages.append({"role": "user", "content": prompt})
         st.session_state.messages.append(reply)
+        if reply["role"] == "assistant":
+            st.session_state.question_count += 1
         st.rerun()
 
 

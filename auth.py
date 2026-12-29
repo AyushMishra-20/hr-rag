@@ -34,29 +34,45 @@ def verify_password(password, salt_hex, expected_hash_hex):
     return hmac.compare_digest(actual_hash, expected_hash_hex)
 
 
-def load_users(path=DEFAULT_USERS_PATH):
-    """Load demo users and password hashes from JSON."""
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+def normalize_user_record(record):
+    """Normalize TOML/JSON user fields (empty or 'none' grade becomes None)."""
+    normalized = dict(record)
+    grade = normalized.get("grade")
+    if grade is None or (isinstance(grade, str) and grade.strip().lower() in ("", "none", "null")):
+        normalized["grade"] = None
+    return normalized
+
+
+def load_users(path=DEFAULT_USERS_PATH, fallback_users=None):
+    """Load demo users from users.json, falling back to secrets only if file is absent."""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return {u: normalize_user_record(rec) for u, rec in json.load(f).items()}
+    if fallback_users is not None:
+        return {u: normalize_user_record(rec) for u, rec in fallback_users.items()}
+    raise FileNotFoundError(f"Users file not found: {path}")
 
 
 def sanitize_user(username, record):
     """Return user profile fields only (never salt or password_hash)."""
+    normalized = normalize_user_record(record)
     return {
         "username": username,
-        "display_name": record["display_name"],
-        "type": record["type"],
-        "grade": record.get("grade"),
-        "status": record["status"],
-        "role": record.get("role", "employee"),
+        "display_name": normalized["display_name"],
+        "type": normalized["type"],
+        "grade": normalized.get("grade"),
+        "status": normalized["status"],
+        "role": normalized.get("role", "employee"),
     }
 
 
-def authenticate(username, password, path=DEFAULT_USERS_PATH):
+def authenticate(username, password, path=DEFAULT_USERS_PATH, fallback_users=None):
     """Return sanitized user profile if credentials match, otherwise None."""
-    if not username or not password or not os.path.exists(path):
+    if not username or not password:
         return None
-    users = load_users(path)
+    if not os.path.exists(path) and fallback_users is None:
+        return None
+    users = load_users(path=path, fallback_users=fallback_users)
     record = users.get(username)
     if not record:
         return None
