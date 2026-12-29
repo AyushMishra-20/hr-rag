@@ -1,0 +1,47 @@
+{
+  "probation_emp": {
+    "display_name": "Full-time Employee (Probation)",
+    "type": "full_time",
+    "grade": "G3",
+    "status": "probation",
+    "role": "employee",
+    "salt": "",
+    "password_hash": ""
+  },
+  "g4_emp": {
+    "display_name": "Confirmed G4 Employee",
+    "type": "full_time",
+    "grade": "G4",
+    "status": "confirmed",
+    "role": "employee",
+    "salt": "",
+    "password_hash": ""
+  },
+  "g6_emp": {
+    "display_name": "Confirmed G6 Employee",
+    "type": "full_time",
+    "grade": "G6",
+    "status": "confirmed",
+    "role": "employee",
+    "salt": "",
+    "password_hash": ""
+  },
+  "intern": {
+    "display_name": "Intern",
+    "type": "intern",
+    "grade": null,
+    "status": "active",
+    "role": "employee",
+    "salt": "",
+    "password_hash": ""
+  },
+  "hr_admin": {
+    "display_name": "HR Admin",
+    "type": "full_time",
+    "grade": "G7",
+    "status": "confirmed",
+    "role": "hr_admin",
+    "salt": "",
+    "password_hash": ""
+  }
+}

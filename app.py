@@ -11,6 +11,7 @@ from answer import (
     answer_question,
     call_with_retry,
 )
+from auth import DEFAULT_USERS_PATH, authenticate, format_user_profile
 
 SUGGESTED_QUESTIONS = [
     "How many casual leaves do full-time employees get in a year?",
@@ -108,7 +109,27 @@ def rewrite_question(question, history, client=None):
     return decision.question.strip()
 
 
-def ask_assistant(question, history, client=None):
+def reset_chat(session_state):
+    """Clear conversation history and any queued starter question."""
+    session_state["messages"] = []
+    session_state.pop("pending_question", None)
+
+
+def set_logged_in_user(session_state, user):
+    """Log in a user and clear chat history whenever the user changes."""
+    current = session_state.get("user")
+    if not current or current.get("username") != user.get("username"):
+        reset_chat(session_state)
+    session_state["user"] = user
+
+
+def logout_user(session_state):
+    """Log out the current user and clear chat history."""
+    session_state.pop("user", None)
+    reset_chat(session_state)
+
+
+def ask_assistant(question, history, client=None, user=None):
     """Handle one chat turn and return either an assistant message or an error message."""
     if not has_api_key():
         return {"role": "error", "content": MISSING_KEY_MESSAGE}
@@ -119,7 +140,10 @@ def ask_assistant(question, history, client=None):
             client = genai.Client()
 
         standalone_question = rewrite_question(question, history, client=client)
-        result = answer_question(standalone_question, client=client)
+        if user is None:
+            result = answer_question(standalone_question, client=client)
+        else:
+            result = answer_question(standalone_question, client=client, user=user)
     except ServiceUnavailableError as err:
         return {"role": "error", "content": str(err)}
 
@@ -164,6 +188,39 @@ def _render_message(st, message):
                 st.markdown(f"- {citation}")
 
 
+def _render_login(st):
+    """Render the demo login form without storing or showing any passwords."""
+    st.subheader("Demo Login")
+    if not os.path.exists(DEFAULT_USERS_PATH):
+        st.warning(
+            "Demo users file (`users.json`) was not found. "
+            "Run `python setup_users.py` first to set hashed demo passwords."
+        )
+        return
+
+    with st.form("login_form"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in", use_container_width=True)
+
+    if submitted:
+        user = authenticate(username.strip(), password)
+        if user:
+            set_logged_in_user(st.session_state, user)
+            st.rerun()
+        else:
+            st.error("Invalid username or password.")
+
+    with st.expander("Demo usernames"):
+        st.markdown(
+            "- `probation_emp` — Full-time Employee (`G3`, `probation`)\n"
+            "- `g4_emp` — Confirmed G4 Employee (`G4`, `confirmed`)\n"
+            "- `g6_emp` — Confirmed G6 Employee (`G6`, `confirmed`)\n"
+            "- `intern` — Intern (`active`)\n"
+            "- `hr_admin` — HR Admin (`G7`, `confirmed`, full access)"
+        )
+
+
 def main():
     import streamlit as st
 
@@ -174,11 +231,22 @@ def main():
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
+    current_user = st.session_state.get("user")
+    if not current_user:
+        _render_login(st)
+        return
+
     with st.sidebar:
+        st.subheader("Signed in as")
+        st.markdown(f"**{current_user['display_name']}** (`{current_user['username']}`)")
+        st.caption(f"{format_user_profile(current_user)}, role={current_user['role']}")
+        st.divider()
         st.subheader("Controls")
         if st.button("Clear chat", use_container_width=True):
-            st.session_state.messages = []
-            st.session_state.pop("pending_question", None)
+            reset_chat(st.session_state)
+            st.rerun()
+        if st.button("Logout / Switch user", use_container_width=True):
+            logout_user(st.session_state)
             st.rerun()
         st.divider()
         st.caption(
@@ -211,7 +279,7 @@ def main():
         with st.chat_message("user"):
             st.markdown(prompt)
         with st.spinner("Searching HR policies..."):
-            reply = ask_assistant(prompt, prior_history)
+            reply = ask_assistant(prompt, prior_history, user=current_user)
 
         st.session_state.messages.append({"role": "user", "content": prompt})
         st.session_state.messages.append(reply)

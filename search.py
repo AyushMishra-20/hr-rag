@@ -2,8 +2,20 @@
 import json, sys
 from common import embed, get_collection
 
-def search(question, k=5):
-    r = get_collection().query(query_embeddings=embed([question]), n_results=k)
+def search(question, k=5, allowed_ids=None):
+    # Empty allowed list means no section may be read; skip embedding and DB query.
+    if allowed_ids is not None and not allowed_ids:
+        return []
+
+    query_kwargs = {
+        "query_embeddings": embed([question]),
+        "n_results": k,
+    }
+    if allowed_ids is not None:
+        query_kwargs["ids"] = list(allowed_ids)
+        query_kwargs["n_results"] = min(k, len(allowed_ids))
+
+    r = get_collection().query(**query_kwargs)
     return [{"id": i, "text": t, "distance": d, **m} for i, t, d, m in
             zip(r["ids"][0], r["documents"][0], r["distances"][0], r["metadatas"][0])]
 

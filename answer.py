@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from pydantic import BaseModel
+from auth import format_user_profile, get_allowed_ids
 from search import search
 
 # Current low-latency Gemini 3 model with Free Tier support (per ai.google.dev docs).
@@ -134,11 +135,20 @@ def build_citations(cited_ids, hits):
     return [source["citation"] for source in build_sources(cited_ids, hits)]
 
 
-def generate_answer(question, hits, client):
+def generate_answer(question, hits, client, user=None):
     """Ask Gemini to answer the question using only the formatted policy sections."""
     from google.genai import types
 
+    profile_block = ""
+    if user is not None:
+        profile_block = (
+            f"Asking employee profile: {format_user_profile(user)}.\n"
+            "If a policy rule depends on employee type, grade, or status, "
+            "answer specifically for this employee.\n\n"
+        )
+
     prompt = (
+        f"{profile_block}"
         f"Policy sections:\n\n{format_context(hits)}\n\n"
         f"Question: {question}"
     )
@@ -160,11 +170,20 @@ def generate_answer(question, hits, client):
     return PolicyAnswer.model_validate_json(response.text)
 
 
-def answer_question(question, k=TOP_K, client=None):
+def answer_question(question, k=TOP_K, client=None, user=None):
     """Retrieve matching policy sections and return a grounded answer with citations."""
     require_api_key()
 
-    hits = call_with_retry(search, question, k=k)
+    # None means unfiltered full access (used by evaluation and HR admin).
+    allowed_ids = get_allowed_ids(user) if user is not None else None
+    if allowed_ids is None:
+        hits = call_with_retry(search, question, k=k)
+    else:
+        hits = call_with_retry(search, question, k=k, allowed_ids=allowed_ids)
+        # Defense in depth: never let restricted sections reach Gemini or citations.
+        allowed_set = set(allowed_ids)
+        hits = [hit for hit in hits if hit["id"] in allowed_set]
+
     if not hits:
         return {"answer": NOT_FOUND_MESSAGE, "citations": [], "sources": [], "found": False}
 
@@ -172,7 +191,10 @@ def answer_question(question, k=TOP_K, client=None):
         from google import genai
         client = genai.Client()
 
-    parsed = call_with_retry(generate_answer, question, hits, client)
+    if user is None:
+        parsed = call_with_retry(generate_answer, question, hits, client)
+    else:
+        parsed = call_with_retry(generate_answer, question, hits, client, user=user)
     sources = build_sources(parsed.cited_ids, hits)
     citations = [source["citation"] for source in sources]
 
