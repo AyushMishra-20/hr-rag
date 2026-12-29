@@ -1,0 +1,142 @@
+[
+  {
+    "id": 1,
+    "question": "How many casual leaves do full-time employees get in a year?",
+    "answerable": true,
+    "expected_answer": "12 days.",
+    "source": "leave_policy#2"
+  },
+  {
+    "id": 2,
+    "question": "When do I need a medical certificate for sick leave?",
+    "answerable": true,
+    "expected_answer": "When sick leave is more than 2 consecutive days.",
+    "source": "leave_policy#2"
+  },
+  {
+    "id": 3,
+    "question": "How many earned leave days can I carry forward?",
+    "answerable": true,
+    "expected_answer": "Up to 30 days.",
+    "source": "leave_policy#3"
+  },
+  {
+    "id": 4,
+    "question": "Can I take earned leave during probation?",
+    "answerable": true,
+    "expected_answer": "No. Earned leave starts only after confirmation.",
+    "source": "leave_policy#4"
+  },
+  {
+    "id": 5,
+    "question": "How long is paternity leave and by when must I use it?",
+    "answerable": true,
+    "expected_answer": "10 working days, within 6 months of the child's birth.",
+    "source": "leave_policy#5"
+  },
+  {
+    "id": 6,
+    "question": "How much leave does an intern get?",
+    "answerable": true,
+    "expected_answer": "1 paid day per completed month.",
+    "source": "leave_policy#6"
+  },
+  {
+    "id": 7,
+    "question": "What rating and tenure do I need to be promoted?",
+    "answerable": true,
+    "expected_answer": "At least 18 months in grade and a rating of 4 or higher out of 5.",
+    "source": "promotion_policy#2"
+  },
+  {
+    "id": 8,
+    "question": "How long must a G5 employee wait before promotion to G6?",
+    "answerable": true,
+    "expected_answer": "At least 30 months, plus leadership panel approval.",
+    "source": "promotion_policy#3"
+  },
+  {
+    "id": 9,
+    "question": "When are promotion results announced?",
+    "answerable": true,
+    "expected_answer": "1 April.",
+    "source": "promotion_policy#1"
+  },
+  {
+    "id": 10,
+    "question": "How can I appeal if I am not promoted?",
+    "answerable": true,
+    "expected_answer": "In writing to the HR Head within 15 days of the announcement.",
+    "source": "promotion_policy#6"
+  },
+  {
+    "id": 11,
+    "question": "What happens if I come late three times in a month?",
+    "answerable": true,
+    "expected_answer": "Half a day of casual leave is deducted.",
+    "source": "attendance_policy#3"
+  },
+  {
+    "id": 12,
+    "question": "I forgot to check out yesterday. How long do I have to fix it?",
+    "answerable": true,
+    "expected_answer": "3 working days, with manager approval.",
+    "source": "attendance_policy#4"
+  },
+  {
+    "id": 13,
+    "question": "How many days a week can I work from home?",
+    "answerable": true,
+    "expected_answer": "Up to 2 days for eligible employees.",
+    "source": "wfh_policy#2"
+  },
+  {
+    "id": 14,
+    "question": "Can a new joiner on probation work from home?",
+    "answerable": true,
+    "expected_answer": "Only with written approval from the department head.",
+    "source": "wfh_policy#1"
+  },
+  {
+    "id": 15,
+    "question": "Can I accept a gift worth INR 5,000 from a vendor?",
+    "answerable": true,
+    "expected_answer": "No. Above INR 2,000 it must be declined or declared to HR.",
+    "source": "code_of_conduct#3"
+  },
+  {
+    "id": 16,
+    "question": "Can I do freelance work on weekends?",
+    "answerable": true,
+    "expected_answer": "Only if declared to HR and approved in writing before it starts.",
+    "source": "code_of_conduct#5"
+  },
+  {
+    "id": 17,
+    "question": "What is the notice period if I resign?",
+    "answerable": false,
+    "expected_answer": "Not covered in the policies. Contact HR.",
+    "source": null
+  },
+  {
+    "id": 18,
+    "question": "Does the company reimburse my home internet bill?",
+    "answerable": false,
+    "expected_answer": "Not covered in the policies. Contact HR.",
+    "source": null
+  },
+  {
+    "id": 19,
+    "question": "How many days of bereavement leave do I get?",
+    "answerable": false,
+    "expected_answer": "Not covered in the policies. Contact HR.",
+    "source": null
+  },
+  {
+    "id": 20,
+    "question": "What is the health insurance coverage amount?",
+    "answerable": false,
+    "expected_answer": "Not covered in the policies. Contact HR.",
+    "source": null
+  }
+]

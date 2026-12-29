@@ -1,0 +1,5 @@
+chromadb
+google-genai
+pdfplumber
+reportlab
+scikit-learn
