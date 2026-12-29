@@ -71,6 +71,10 @@ class TestAnswer(unittest.TestCase):
             "Full-time employees get 12 days of casual leave per year.",
         )
         self.assertEqual(result["citations"], ["Leave Policy, section 2, page 1"])
+        self.assertEqual(len(result["sources"]), 1)
+        self.assertEqual(result["sources"][0]["id"], "leave_policy#2")
+        self.assertEqual(result["sources"][0]["citation"], "Leave Policy, section 2, page 1")
+        self.assertEqual(result["sources"][0]["text"], SAMPLE_HITS[0]["text"])
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
     @patch("answer.search", return_value=SAMPLE_HITS)
@@ -88,6 +92,7 @@ class TestAnswer(unittest.TestCase):
         self.assertEqual(result["answer"], answer.NOT_FOUND_MESSAGE)
         self.assertIn("HR", result["answer"])
         self.assertEqual(result["citations"], [])
+        self.assertEqual(result["sources"], [])
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
     @patch("answer.search", return_value=SAMPLE_HITS)
@@ -103,6 +108,7 @@ class TestAnswer(unittest.TestCase):
         self.assertFalse(result["found"])
         self.assertEqual(result["answer"], answer.NOT_FOUND_MESSAGE)
         self.assertEqual(result["citations"], [])
+        self.assertEqual(result["sources"], [])
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
     @patch("answer.search", return_value=SAMPLE_HITS)

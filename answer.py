@@ -109,16 +109,29 @@ def format_citation(hit):
     return f"{hit['title']}, section {hit['section']}, page {hit['page']}"
 
 
-def build_citations(cited_ids, hits):
-    """Map model-returned section IDs to verified citations from retrieved hits."""
+def build_sources(cited_ids, hits):
+    """Map model-returned section IDs to verified section dicts from retrieved hits."""
     hits_by_id = {hit["id"]: hit for hit in hits}
-    citations = []
+    sources = []
     seen = set()
     for section_id in cited_ids:
         if section_id in hits_by_id and section_id not in seen:
-            citations.append(format_citation(hits_by_id[section_id]))
+            hit = hits_by_id[section_id]
+            sources.append({
+                "id": hit["id"],
+                "title": hit["title"],
+                "section": hit["section"],
+                "page": hit["page"],
+                "citation": format_citation(hit),
+                "text": hit["text"].strip(),
+            })
             seen.add(section_id)
-    return citations
+    return sources
+
+
+def build_citations(cited_ids, hits):
+    """Map model-returned section IDs to verified citations from retrieved hits."""
+    return [source["citation"] for source in build_sources(cited_ids, hits)]
 
 
 def generate_answer(question, hits, client):
@@ -153,20 +166,26 @@ def answer_question(question, k=TOP_K, client=None):
 
     hits = call_with_retry(search, question, k=k)
     if not hits:
-        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "found": False}
+        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "sources": [], "found": False}
 
     if client is None:
         from google import genai
         client = genai.Client()
 
     parsed = call_with_retry(generate_answer, question, hits, client)
-    citations = build_citations(parsed.cited_ids, hits)
+    sources = build_sources(parsed.cited_ids, hits)
+    citations = [source["citation"] for source in sources]
 
     # Guarantee unanswerable or unsupported responses always direct to HR with no citation.
-    if not parsed.found or not citations:
-        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "found": False}
+    if not parsed.found or not sources:
+        return {"answer": NOT_FOUND_MESSAGE, "citations": [], "sources": [], "found": False}
 
-    return {"answer": parsed.answer.strip(), "citations": citations, "found": True}
+    return {
+        "answer": parsed.answer.strip(),
+        "citations": citations,
+        "sources": sources,
+        "found": True,
+    }
 
 
 def evaluate(delay_seconds=DELAY_SECONDS, output_path="eval/results.csv",
