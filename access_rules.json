@@ -1,30 +1,150 @@
 {
-  "leave_policy#1": {"allow_all": true},
-  "leave_policy#2": {"types": ["full_time"]},
-  "leave_policy#3": {"types": ["full_time"], "statuses": ["confirmed"]},
-  "leave_policy#4": {"types": ["full_time"], "statuses": ["probation"]},
-  "leave_policy#5": {"types": ["full_time"]},
-  "leave_policy#6": {"types": ["intern"]},
-  "promotion_policy#1": {"types": ["full_time"]},
-  "promotion_policy#2": {"types": ["full_time"]},
-  "promotion_policy#3": {"types": ["full_time"], "grades": ["G5", "G6", "G7"]},
-  "promotion_policy#4": {"types": ["full_time"]},
-  "promotion_policy#5": {"types": ["full_time"], "statuses": ["confirmed"]},
-  "promotion_policy#6": {"types": ["full_time"]},
-  "attendance_policy#1": {"allow_all": true},
-  "attendance_policy#2": {"allow_all": true},
-  "attendance_policy#3": {"allow_all": true},
-  "attendance_policy#4": {"allow_all": true},
-  "attendance_policy#5": {"allow_all": true},
-  "wfh_policy#1": {"allow_all": true},
-  "wfh_policy#2": {"allow_all": true},
-  "wfh_policy#3": {"allow_all": true},
-  "wfh_policy#4": {"allow_all": true},
-  "wfh_policy#5": {"allow_all": true},
-  "code_of_conduct#1": {"allow_all": true},
-  "code_of_conduct#2": {"allow_all": true},
-  "code_of_conduct#3": {"allow_all": true},
-  "code_of_conduct#4": {"allow_all": true},
-  "code_of_conduct#5": {"allow_all": true},
-  "code_of_conduct#6": {"allow_all": true}
+  "attendance_policy#1": {
+    "allow_all": true,
+    "content_hash": "9a402bea57dc905bb3b958966498a656ba8ea4ab8eb2aac8589b4992774bacb0"
+  },
+  "attendance_policy#2": {
+    "allow_all": true,
+    "content_hash": "f90aea122507cbc70c4d2c455db2fc7284f0a8d1c810d24eceb15f7ee36da409"
+  },
+  "attendance_policy#3": {
+    "allow_all": true,
+    "content_hash": "dc38443c2f498b1b358fcd8d4dd3c9478cd61df27c991309a5750ca038b5fca2"
+  },
+  "attendance_policy#4": {
+    "allow_all": true,
+    "content_hash": "0e45ebd773642ad2acd3e115b61d0cf1f0dc10797e00ad7cfcbbbcbd0772457c"
+  },
+  "attendance_policy#5": {
+    "allow_all": true,
+    "content_hash": "ef17cc73be1343584a0cf0607935d7ccea146ab11c2cd7ef60dbfba000c6496a"
+  },
+  "code_of_conduct#1": {
+    "allow_all": true,
+    "content_hash": "e32d49a4446ac2a58b82a2004ee2dd6ebd6db7700ea1cce88d5564437c2e913a"
+  },
+  "code_of_conduct#2": {
+    "allow_all": true,
+    "content_hash": "a6ed8f95c1fa6f216b50aca905668d34da99b55a32329965c89142a2aebd9c88"
+  },
+  "code_of_conduct#3": {
+    "allow_all": true,
+    "content_hash": "f1367279f5a35166463095acf93e27c2bb2884b3ff3a86bf6f69cf7af0b9a0e9"
+  },
+  "code_of_conduct#4": {
+    "allow_all": true,
+    "content_hash": "fe3ff94ebfc5903af9dc268ccccb994c882fd1f7a99315fc111d745a649ef323"
+  },
+  "code_of_conduct#5": {
+    "allow_all": true,
+    "content_hash": "3ef675503c1b8ccfcd68147b231659efe498e5cae12a51c5e283b9e27db00f24"
+  },
+  "code_of_conduct#6": {
+    "allow_all": true,
+    "content_hash": "f5edd311bd3027728c3dd52e56a2e3a533a041e52b21feeb0a75533af3660bf3"
+  },
+  "leave_policy#1": {
+    "allow_all": true,
+    "content_hash": "a705cdd5721b16f053f7813430bcf1635634e28888694c9dd96a4820380e4e0b"
+  },
+  "leave_policy#2": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "edee156022e9f361c230ed93022a910cafc23a378030dbfeb74fc2f26f07f729"
+  },
+  "leave_policy#3": {
+    "types": [
+      "full_time"
+    ],
+    "statuses": [
+      "confirmed"
+    ],
+    "content_hash": "fc99ce10a4d887690f19b722ab70909db775cd4814790ad7986fa85345974cbe"
+  },
+  "leave_policy#4": {
+    "types": [
+      "full_time"
+    ],
+    "statuses": [
+      "probation"
+    ],
+    "content_hash": "e33b0a158890e1f48127cfe5f01c4c3d1e7082e02bf4eb48d69ebc66b93fc20e"
+  },
+  "leave_policy#5": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "ad51c4035f78d2615d83db96f53dcfbe312f6722437e1ceaed14817440cbd8c9"
+  },
+  "leave_policy#6": {
+    "types": [
+      "intern"
+    ],
+    "content_hash": "c98024c2b3f843958bfe715658a416cc5dc9999b32638d7a34bc38383723609b"
+  },
+  "promotion_policy#1": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "56b69458adc130d6ca5530ee6fcb24b29143c10f0eb0476609f90e617b1b1642"
+  },
+  "promotion_policy#2": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "80994294d1ba692bf42479851c26d05ba057bb4e2b0dcee8260af04d7a657729"
+  },
+  "promotion_policy#3": {
+    "types": [
+      "full_time"
+    ],
+    "grades": [
+      "G5",
+      "G6",
+      "G7"
+    ],
+    "content_hash": "21ed8e712e8a6753c14374ebf9f456232ff9965d371d84ff514f5fda964d5938"
+  },
+  "promotion_policy#4": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "85bc457eab11a015d950d3cebb65da87b9232f6106b99746b946ff60825384e6"
+  },
+  "promotion_policy#5": {
+    "types": [
+      "full_time"
+    ],
+    "statuses": [
+      "confirmed"
+    ],
+    "content_hash": "570d980bc1fa3024bb9fc6988a10b19397f19b50a6c1247f547c714e4128e904"
+  },
+  "promotion_policy#6": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "c611603620ae87c2c97f04f92bbcd2129db4d77347b6c59c651aa27826339d5a"
+  },
+  "wfh_policy#1": {
+    "allow_all": true,
+    "content_hash": "2a09250091f0eb2317f7fae00c96a703b6ed2ae407f64b07764fdfe3e93d0443"
+  },
+  "wfh_policy#2": {
+    "allow_all": true,
+    "content_hash": "b96fc1f7deb663f6c83f8efadd8bf29ae43a1281756cf091651a59c559c4c33b"
+  },
+  "wfh_policy#3": {
+    "allow_all": true,
+    "content_hash": "123cb2edf29ced92005f7b795aa8befb9a35c0b38bc449d112a2429c03188b01"
+  },
+  "wfh_policy#4": {
+    "allow_all": true,
+    "content_hash": "210af9ccbf77788d5df4f721546d150e2d9b10a9850d42df9b9d96d8ff777e12"
+  },
+  "wfh_policy#5": {
+    "allow_all": true,
+    "content_hash": "9aa134fd4d3ae6725930f7478ed97dbf1eb6560a74bcd82b15605a0895b1d683"
+  }
 }

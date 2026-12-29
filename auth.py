@@ -79,6 +79,9 @@ def is_allowed(section_id, user, rules):
     rule = rules.get(section_id)
     if not rule:
         return False
+    # New or changed sections stay hidden from non-HR users until reviewed.
+    if rule.get("pending_review") or rule.get("hr_only"):
+        return False
     if rule.get("allow_all"):
         return True
     if "types" in rule and user.get("type") not in rule["types"]:

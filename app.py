@@ -5,6 +5,20 @@ Run with:
 """
 import os
 from pydantic import BaseModel
+from admin import (
+    DEFAULT_LOG_DIR,
+    delete_policy_pdf,
+    list_access_rules,
+    list_pending_sections,
+    list_policies,
+    log_feedback,
+    log_unanswered,
+    read_feedback,
+    read_unanswered,
+    reindex_policies,
+    save_policy_pdf,
+    update_access_rule,
+)
 from answer import (
     MODEL,
     ServiceUnavailableError,
@@ -120,16 +134,18 @@ def set_logged_in_user(session_state, user):
     current = session_state.get("user")
     if not current or current.get("username") != user.get("username"):
         reset_chat(session_state)
+        session_state["page"] = "Chat"
     session_state["user"] = user
 
 
 def logout_user(session_state):
     """Log out the current user and clear chat history."""
     session_state.pop("user", None)
+    session_state["page"] = "Chat"
     reset_chat(session_state)
 
 
-def ask_assistant(question, history, client=None, user=None):
+def ask_assistant(question, history, client=None, user=None, log_dir=DEFAULT_LOG_DIR):
     """Handle one chat turn and return either an assistant message or an error message."""
     if not has_api_key():
         return {"role": "error", "content": MISSING_KEY_MESSAGE}
@@ -147,20 +163,30 @@ def ask_assistant(question, history, client=None, user=None):
     except ServiceUnavailableError as err:
         return {"role": "error", "content": str(err)}
 
+    # Log genuine unanswered policy questions (never API errors).
+    if not result["found"] and log_dir is not None:
+        log_unanswered(
+            user=user,
+            question=question,
+            standalone_question=standalone_question,
+            log_dir=log_dir,
+        )
+
     message = {
         "role": "assistant",
         "content": result["answer"],
         "citations": result["citations"],
         "sources": result.get("sources", []),
         "found": result["found"],
+        "question": question,
     }
     if standalone_question.strip().lower() != question.strip().lower():
         message["standalone_question"] = standalone_question
     return message
 
 
-def _render_message(st, message):
-    """Render a single chat message with citations, section expanders, or error box."""
+def _render_message(st, message, index=0, user=None):
+    """Render a single chat message with citations, expanders, feedback, or error box."""
     if message["role"] == "user":
         with st.chat_message("user"):
             st.markdown(message["content"])
@@ -186,6 +212,33 @@ def _render_message(st, message):
             st.markdown("**Sources:**")
             for citation in message["citations"]:
                 st.markdown(f"- {citation}")
+
+        rating = message.get("feedback")
+        if rating:
+            label = "helpful" if rating == "up" else "not helpful"
+            st.caption(f"Feedback recorded ({label}).")
+        else:
+            col_up, col_down, _ = st.columns([1, 1, 10])
+            if col_up.button("👍", key=f"fb_up_{index}", help="Helpful"):
+                log_feedback(
+                    user=user,
+                    question=message.get("question", ""),
+                    answer=message["content"],
+                    citations=message.get("citations", []),
+                    rating="up",
+                )
+                message["feedback"] = "up"
+                st.rerun()
+            if col_down.button("👎", key=f"fb_down_{index}", help="Not helpful"):
+                log_feedback(
+                    user=user,
+                    question=message.get("question", ""),
+                    answer=message["content"],
+                    citations=message.get("citations", []),
+                    rating="down",
+                )
+                message["feedback"] = "down"
+                st.rerun()
 
 
 def _render_login(st):
@@ -221,6 +274,185 @@ def _render_login(st):
         )
 
 
+def _render_admin_page(st, current_user):
+    """Render HR-admin-only management console (also enforced in backend)."""
+    if not current_user or current_user.get("role") != "hr_admin":
+        st.error("HR admin access required.")
+        return
+
+    st.subheader("HR Admin Console")
+    tab_policies, tab_rules, tab_logs = st.tabs(
+        ["Policies & Re-index", "Access Rules", "Feedback & Unanswered"]
+    )
+
+    with tab_policies:
+        policies = list_policies(current_user)
+        st.markdown("**Current policy PDFs**")
+        if policies:
+            for item in policies:
+                col_name, col_size, col_del = st.columns([5, 2, 2])
+                col_name.write(item["filename"])
+                col_size.caption(f"{item['size_bytes'] / 1024:.1f} KB")
+                if col_del.button("Delete", key=f"del_{item['filename']}"):
+                    st.session_state["confirm_delete"] = item["filename"]
+        else:
+            st.info("No policy PDFs found in `data/`.")
+
+        pending_del = st.session_state.get("confirm_delete")
+        if pending_del:
+            st.warning(f"Confirm deleting `{pending_del}`? Remember to re-index afterwards.")
+            c1, c2 = st.columns(2)
+            if c1.button("Confirm delete", key="confirm_del_yes"):
+                try:
+                    delete_policy_pdf(current_user, pending_del)
+                    st.session_state.pop("confirm_delete", None)
+                    st.success(f"Deleted `{pending_del}`. Click Re-index to update the index.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+            if c2.button("Cancel", key="confirm_del_no"):
+                st.session_state.pop("confirm_delete", None)
+                st.rerun()
+
+        st.divider()
+        st.markdown("**Upload or replace a policy PDF**")
+        uploaded = st.file_uploader("Choose a PDF file", type=["pdf"])
+        replace_existing = st.checkbox("Replace existing file if same name")
+        if st.button("Save PDF", disabled=uploaded is None):
+            try:
+                save_policy_pdf(
+                    current_user,
+                    uploaded.name,
+                    uploaded.getvalue(),
+                    replace=replace_existing,
+                )
+                st.success(f"Saved `{uploaded.name}`. Click Re-index to update the index.")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+
+        st.divider()
+        st.markdown("**Re-index policies**")
+        st.caption(
+            "Validates embeddings and stages updates before modifying the live index. "
+            "New or changed sections are hidden from employees until reviewed."
+        )
+        if st.button("Re-index policies", type="primary"):
+            try:
+                with st.spinner("Re-indexing policies..."):
+                    summary = reindex_policies(current_user)
+                st.success(f"Re-indexed {summary['section_count']} sections.")
+                if summary["pending_ids"]:
+                    st.warning(
+                        f"{len(summary['pending_ids'])} section(s) are hidden pending review: "
+                        + ", ".join(summary["pending_ids"])
+                    )
+            except Exception as exc:
+                st.error(f"Re-indexing failed (old index was kept): {exc}")
+
+    with tab_rules:
+        rules = list_access_rules(current_user)
+        pending_ids = list_pending_sections(current_user)
+        if pending_ids:
+            st.warning(
+                "Hidden from employees until reviewed: " + ", ".join(pending_ids)
+            )
+        else:
+            st.success("No sections pending review.")
+
+        all_ids = sorted(rules.keys())
+        if all_ids:
+            default_idx = all_ids.index(pending_ids[0]) if pending_ids else 0
+            selected_id = st.selectbox("Select section", all_ids, index=default_idx)
+            current_rule = rules[selected_id]
+            st.caption(f"Current rule: `{current_rule}`")
+
+            mode = st.radio(
+                "Who can see this section?",
+                ["Everyone", "Custom (types / statuses / grades)", "HR Admin only"],
+                horizontal=True,
+                key=f"rule_mode_{selected_id}",
+            )
+            types_sel = statuses_sel = grades_sel = []
+            if mode == "Custom (types / statuses / grades)":
+                types_sel = st.multiselect(
+                    "Employee types", ["full_time", "intern"],
+                    default=current_rule.get("types", []),
+                    key=f"types_{selected_id}",
+                )
+                statuses_sel = st.multiselect(
+                    "Statuses", ["probation", "confirmed", "active"],
+                    default=current_rule.get("statuses", []),
+                    key=f"statuses_{selected_id}",
+                )
+                grades_sel = st.multiselect(
+                    "Grades", ["G3", "G4", "G5", "G6", "G7"],
+                    default=current_rule.get("grades", []),
+                    key=f"grades_{selected_id}",
+                )
+
+            if st.button("Save access rule"):
+                if mode == "Everyone":
+                    new_rule = {"allow_all": True}
+                elif mode == "HR Admin only":
+                    new_rule = {"hr_only": True}
+                else:
+                    new_rule = {
+                        "types": types_sel,
+                        "statuses": statuses_sel,
+                        "grades": grades_sel,
+                    }
+                try:
+                    update_access_rule(current_user, selected_id, new_rule)
+                    st.success(f"Updated rule for `{selected_id}`.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+
+    with tab_logs:
+        feedback_rows = read_feedback(current_user)
+        unanswered_rows = read_unanswered(current_user)
+        up_count = sum(1 for r in feedback_rows if r.get("rating") == "up")
+        down_count = sum(1 for r in feedback_rows if r.get("rating") == "down")
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Thumbs up", up_count)
+        m2.metric("Thumbs down", down_count)
+        m3.metric("Unanswered", len(unanswered_rows))
+
+        st.markdown("**Feedback**")
+        rating_filter = st.radio(
+            "Filter feedback", ["All", "Thumbs down", "Thumbs up"], horizontal=True
+        )
+        filtered = feedback_rows
+        if rating_filter == "Thumbs down":
+            filtered = [r for r in feedback_rows if r.get("rating") == "down"]
+        elif rating_filter == "Thumbs up":
+            filtered = [r for r in feedback_rows if r.get("rating") == "up"]
+
+        if filtered:
+            for row in filtered:
+                icon = "👍" if row.get("rating") == "up" else "👎"
+                with st.expander(f"{icon} {row.get('question', '')} ({row.get('username', '')})"):
+                    st.caption(f"{row.get('timestamp', '')} | {row.get('user_profile', '')}")
+                    st.markdown(row.get("answer", ""))
+                    if row.get("citations"):
+                        st.caption("Citations: " + "; ".join(row["citations"]))
+        else:
+            st.info("No feedback recorded yet.")
+
+        st.divider()
+        st.markdown("**Unanswered questions**")
+        if unanswered_rows:
+            for row in unanswered_rows:
+                st.markdown(
+                    f"- **{row.get('question', '')}** "
+                    f"(`{row.get('username', '')}`, {row.get('timestamp', '')})"
+                )
+        else:
+            st.info("No unanswered questions logged yet.")
+
+
 def main():
     import streamlit as st
 
@@ -240,6 +472,19 @@ def main():
         st.subheader("Signed in as")
         st.markdown(f"**{current_user['display_name']}** (`{current_user['username']}`)")
         st.caption(f"{format_user_profile(current_user)}, role={current_user['role']}")
+
+        # Admin navigation shown only to hr_admin; backend also enforces role.
+        if current_user.get("role") == "hr_admin":
+            st.divider()
+            current_page = st.session_state.get("page", "Chat")
+            selected_page = st.radio(
+                "View", ["Chat", "Admin"],
+                index=0 if current_page == "Chat" else 1,
+            )
+            st.session_state["page"] = selected_page
+        else:
+            st.session_state["page"] = "Chat"
+
         st.divider()
         st.subheader("Controls")
         if st.button("Clear chat", use_container_width=True):
@@ -254,12 +499,16 @@ def main():
             "Keys are never stored, displayed, or logged."
         )
 
+    if st.session_state.get("page") == "Admin":
+        _render_admin_page(st, current_user)
+        return
+
     if not has_api_key():
         st.warning(MISSING_KEY_MESSAGE)
 
     # Render existing chat history.
-    for msg in st.session_state.messages:
-        _render_message(st, msg)
+    for index, msg in enumerate(st.session_state.messages):
+        _render_message(st, msg, index=index, user=current_user)
 
     # Show suggested starter questions when the conversation is empty.
     if not st.session_state.messages:
