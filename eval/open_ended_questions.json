@@ -1,0 +1,67 @@
+[
+  {
+    "id": 31,
+    "question": "Give me an overview of all the leave types in the company.",
+    "answerable": true,
+    "expected_answer": "Structured summary covering casual leave (12 days/year), sick leave (10 days/year, medical certificate >2 consecutive days), earned leave (18 days/year, carry forward up to 30 days, 7 days advance), probation leave (1 casual + 1 sick per completed month, no earned leave for 6 months), maternity/paternity leave (26 weeks / 10 working days), and intern leave (1 paid day/month).",
+    "sources": [
+      "leave_policy#2",
+      "leave_policy#3",
+      "leave_policy#4",
+      "leave_policy#5",
+      "leave_policy#6"
+    ]
+  },
+  {
+    "id": 32,
+    "question": "Explain the company's grade structure from G1 to G7.",
+    "answerable": true,
+    "expected_answer": "Structured summary covering scope (G1-G7 for full-time; interns ungraded), G1-G2 junior roles, G3-G4 mid-level roles, G5-G7 senior/leadership roles (G5 to G6+ needs 30 months and leadership panel approval), and annual grade review cycle (1 Feb nominations, 1 Apr results, 8-15% salary revision).",
+    "sources": [
+      "grade_policy#1",
+      "grade_policy#2",
+      "grade_policy#3",
+      "grade_policy#4",
+      "grade_policy#5"
+    ]
+  },
+  {
+    "id": 33,
+    "question": "Compare casual leave, sick leave, and earned leave rules.",
+    "answerable": true,
+    "expected_answer": "Casual leave: 12 days/year for full-time, lapses 31 Dec. Sick leave: 10 days/year for full-time, lapses 31 Dec, medical certificate needed for >2 consecutive days. Earned leave: 18 days/year for confirmed full-time (1.5/month), carry forward up to 30 days, apply at least 7 days in advance.",
+    "sources": [
+      "leave_policy#2",
+      "leave_policy#3"
+    ]
+  },
+  {
+    "id": 34,
+    "question": "Walk me through everything I need to know about working from home.",
+    "answerable": true,
+    "expected_answer": "Structured summary covering eligibility (confirmed full-time; probation and interns need written department head approval), frequency (up to 2 days/week, no carry forward), approval (HR portal, 1 working day advance, reporting manager), availability (core hours, video when requested), and security (company laptop with VPN, no public Wi-Fi without VPN).",
+    "sources": [
+      "wfh_policy#1",
+      "wfh_policy#2",
+      "wfh_policy#3",
+      "wfh_policy#4",
+      "wfh_policy#5"
+    ]
+  },
+  {
+    "id": 35,
+    "question": "How many casual leaves do full-time employees get, and what is the resignation notice period?",
+    "answerable": true,
+    "expected_answer": "Full-time employees get 12 days of casual leave per leave year (cite Leave Policy, section 2). The resignation notice period is not covered in the policies; contact HR for that information.",
+    "sources": [
+      "leave_policy#2"
+    ]
+  },
+  {
+    "id": 36,
+    "question": "Tell me everything about our company's travel, relocation, and health insurance benefits.",
+    "answerable": false,
+    "expected_answer": "Not covered in the policies. Contact HR.",
+    "sources": []
+  }
+]

@@ -1,4 +1,4 @@
-"""Creates the five fictional Nimbus Tech Pvt. Ltd. policy PDFs in data/."""
+"""Creates the six fictional Nimbus Tech Pvt. Ltd. policy PDFs in data/."""
 from reportlab.platypus import SimpleDocTemplate, Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 
@@ -40,6 +40,13 @@ POLICIES = {
  ("Confidentiality", "Company and client information must not be shared outside the company, including on public AI tools, without approval."),
  ("Conflict of Interest", "Any outside employment or business interest must be declared to HR and approved in writing before it starts."),
  ("Disciplinary Action", "Violations may lead to a warning, suspension or termination, after the employee has had a chance to respond."),
+]),
+"grade_policy": ("Grade Policy", [
+ ("Scope and Grade Structure", "This policy defines job grades G1 through G7 for full-time employees of Nimbus Tech. Interns are not assigned a job grade."),
+ ("Junior Grades (G1 to G2)", "G1 (Associate) and G2 (Senior Associate) cover entry-level and early-career individual contributors who work under manager guidance. Standard probation is 6 months. Promotion eligibility follows the Promotion Policy (at least 18 months in grade and a rating of 4 or higher out of 5 after confirmation)."),
+ ("Mid-Level Grades (G3 to G4)", "G3 (Engineer / Analyst) covers independent contributors handling routine deliverables. G4 (Senior Engineer / Senior Analyst) covers experienced contributors who own larger features and mentor junior colleagues. Promotion eligibility follows the Promotion Policy (at least 18 months in grade and a rating of 4 or higher out of 5 after confirmation)."),
+ ("Senior and Leadership Grades (G5 to G7)", "G5 (Lead) leads project delivery and technical or functional reviews. G6 (Manager / Principal) owns team outcomes, planning, and cross-functional decisions. G7 (Director / Head) sets department strategy and represents leadership. Promotion from G5 to G6 and above requires at least 30 months in the current grade and approval from the leadership panel, as stated in the Promotion Policy."),
+ ("Grade Transitions and Reviews", "Grade assignments are reviewed during the annual promotion cycle (nominations open 1 February, results announced 1 April). A change in grade carries a salary revision of 8 to 15 percent of fixed pay, effective 1 April, as detailed in the Promotion Policy. Employees may query their own grade with HR."),
 ]),
 }
 

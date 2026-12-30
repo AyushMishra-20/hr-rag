@@ -43,6 +43,39 @@
     "allow_all": true,
     "content_hash": "f5edd311bd3027728c3dd52e56a2e3a533a041e52b21feeb0a75533af3660bf3"
   },
+  "grade_policy#1": {
+    "allow_all": true,
+    "content_hash": "b79a9d61f751428ec6f72677cf84923d7c73b6ec56f9c4b1e55784e6f23019db"
+  },
+  "grade_policy#2": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "780ffd6871f1bf5182f84f65f6290d1eff3dea029533fb1dd348fc5ac0ddea69"
+  },
+  "grade_policy#3": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "af2b30e6d3281d8fb4c8b1e914007983254ab3ba23833ce01af35d21b1f952d7"
+  },
+  "grade_policy#4": {
+    "types": [
+      "full_time"
+    ],
+    "grades": [
+      "G5",
+      "G6",
+      "G7"
+    ],
+    "content_hash": "e7155244dababa3e254be8e2f2a33d38fec70e6bb908f50e596e6523bc41e95d"
+  },
+  "grade_policy#5": {
+    "types": [
+      "full_time"
+    ],
+    "content_hash": "906c01630bb57c3d5113dd0cdc9c02ff8a9ffecc444e4724f87a550e6ea2da51"
+  },
   "leave_policy#1": {
     "allow_all": true,
     "content_hash": "a705cdd5721b16f053f7813430bcf1635634e28888694c9dd96a4820380e4e0b"

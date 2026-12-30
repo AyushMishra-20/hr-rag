@@ -117,8 +117,8 @@ class TestAccessRulesAndFiltering(unittest.TestCase):
     def setUp(self):
         self.rules = auth.load_access_rules()
 
-    def test_access_rules_cover_all_28_sections(self):
-        self.assertEqual(len(self.rules), 28)
+    def test_access_rules_cover_all_33_sections(self):
+        self.assertEqual(len(self.rules), 33)
 
     def test_fail_closed_for_unlisted_section(self):
         self.assertFalse(auth.is_allowed("secret_policy#1", USERS["g6_emp"], self.rules))
@@ -134,27 +134,40 @@ class TestAccessRulesAndFiltering(unittest.TestCase):
         self.assertNotIn("leave_policy#4", intern_ids)
         self.assertNotIn("promotion_policy#1", intern_ids)
         self.assertNotIn("promotion_policy#3", intern_ids)
+        self.assertIn("grade_policy#1", intern_ids)
+        self.assertNotIn("grade_policy#2", intern_ids)
+        self.assertNotIn("grade_policy#3", intern_ids)
+        self.assertNotIn("grade_policy#4", intern_ids)
+        self.assertNotIn("grade_policy#5", intern_ids)
 
-        # Probation FT sees probation leave + FT leave, not earned leave/salary revision/G5+.
+        # Probation FT sees probation leave + FT leave + G1-G4 grades, not earned/salary/G5+.
         prob_ids = set(auth.get_allowed_ids(USERS["probation_emp"], self.rules))
         self.assertIn("leave_policy#2", prob_ids)
         self.assertIn("leave_policy#4", prob_ids)
+        self.assertIn("grade_policy#1", prob_ids)
+        self.assertIn("grade_policy#2", prob_ids)
+        self.assertIn("grade_policy#3", prob_ids)
+        self.assertIn("grade_policy#5", prob_ids)
+        self.assertNotIn("grade_policy#4", prob_ids)
         self.assertNotIn("leave_policy#3", prob_ids)
         self.assertNotIn("leave_policy#6", prob_ids)
         self.assertNotIn("promotion_policy#3", prob_ids)
         self.assertNotIn("promotion_policy#5", prob_ids)
 
-        # Confirmed G4 sees earned leave + salary revision, not probation/intern/G5+.
+        # Confirmed G4 sees earned leave + salary revision + G1-G4, not probation/intern/G5+.
         g4_ids = set(auth.get_allowed_ids(USERS["g4_emp"], self.rules))
         self.assertIn("leave_policy#3", g4_ids)
         self.assertIn("promotion_policy#5", g4_ids)
+        self.assertIn("grade_policy#3", g4_ids)
+        self.assertNotIn("grade_policy#4", g4_ids)
         self.assertNotIn("leave_policy#4", g4_ids)
         self.assertNotIn("leave_policy#6", g4_ids)
         self.assertNotIn("promotion_policy#3", g4_ids)
 
-        # Confirmed G6 sees senior grades rule (G5->G6+), not probation or intern leave.
+        # Confirmed G6 sees senior grades rules (G5->G6+ and G5-G7), not probation or intern leave.
         g6_ids = set(auth.get_allowed_ids(USERS["g6_emp"], self.rules))
         self.assertIn("promotion_policy#3", g6_ids)
+        self.assertIn("grade_policy#4", g6_ids)
         self.assertNotIn("leave_policy#4", g6_ids)
         self.assertNotIn("leave_policy#6", g6_ids)
 

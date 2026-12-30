@@ -1,7 +1,8 @@
-"""Usage: python answer.py "your question"   or   python answer.py --eval   or   python answer.py --eval-extra"""
+"""Usage: python answer.py "your question"   or   --eval   or   --eval-extra   or   --eval-open"""
 import csv
 import json
 import os
+import re
 import sys
 import time
 from pydantic import BaseModel
@@ -11,6 +12,32 @@ from search import search
 # Current low-latency Gemini 3 model with Free Tier support (per ai.google.dev docs).
 MODEL = "gemini-3.5-flash-lite"
 TOP_K = 5
+# Retrieve more sections for broad, overview, comparison, or multi-part questions.
+BROAD_TOP_K = 12
+BROAD_QUESTION_PATTERN = re.compile(
+    r"\b("
+    r"overview|summarize|summary|explain|describe|outline|"
+    r"tell me about|walk me through|everything about|"
+    r"all (?:the )?(?:policies|rules|leave|grades|types)|"
+    r"compare|comparison|difference between|versus|vs\.?|"
+    r"types of|kinds of|grade structure"
+    r")\b",
+    re.IGNORECASE,
+)
+YES_NO_PATTERN = re.compile(
+    r"^\s*(can|could|may|must|should|do|does|did|is|are|was|were|will|would|has|have)\b",
+    re.IGNORECASE,
+)
+_SECTION_ID_GROUP = (
+    r"(?:(?:see|per|ref|sources?:?)\s+)?"
+    r"[a-z][a-z0-9_]*#\d+"
+    r"(?:\s*(?:,|;|/|and)\s*[a-z][a-z0-9_]*#\d+)*"
+)
+_WRAPPED_SECTION_ID_PATTERN = re.compile(
+    rf"\(\s*{_SECTION_ID_GROUP}\s*\)|\[\s*{_SECTION_ID_GROUP}\s*\]",
+    re.IGNORECASE,
+)
+_BARE_SECTION_ID_PATTERN = re.compile(r"\b[a-z][a-z0-9_]*#\d+\b", re.IGNORECASE)
 # Pause between eval questions to stay within free-tier rate limits
 # (each question makes 1 embedding call + 1 generation call).
 DELAY_SECONDS = 6
@@ -36,13 +63,58 @@ SYSTEM_INSTRUCTION = (
     "- If the question mentions a detail (such as a specific time or circumstance) that the "
     "written rule does not treat separately, state what the general written rule requires "
     "without guessing unstated exceptions.\n"
-    "- Keep the answer concise, direct, and accurate.\n"
+    "- If the question asks about multiple items or parts and only some are covered "
+    "in the provided sections, set found=true, cite only the sections supporting the "
+    "covered part(s), answer those clearly, and explicitly state which part(s) were not "
+    "found in the policies and suggest contacting HR for those missing part(s). Never "
+    "guess or invent missing parts.\n"
+    "- Follow the response style instruction in the prompt: concise for simple questions, "
+    "detailed and structured for broad or open-ended questions.\n"
     "- If the provided sections cover the question, set found=true and put the exact "
     "section IDs (for example: leave_policy#2) that support your answer in cited_ids.\n"
-    "- If no provided section covers the rule or topic asked about, set found=false, "
+    "- Never include internal section IDs (such as leave_policy#2) inside the answer "
+    "text. Keep section IDs ONLY in cited_ids.\n"
+    "- If no provided section covers any part of the question, set found=false, "
     "set cited_ids=[], and set answer to: "
     f"'{NOT_FOUND_MESSAGE}'"
 )
+
+
+def is_broad_question(question):
+    """Detect broad, overview, comparison, or multi-part questions."""
+    if not question:
+        return False
+    if question.count("?") >= 2:
+        return True
+    if BROAD_QUESTION_PATTERN.search(question):
+        return True
+    # Treat single specific yes/no questions as simple (concise answer).
+    if YES_NO_PATTERN.match(question):
+        return False
+    # Treat long multi-clause questions joining separate topics as broad.
+    if len(question.split()) >= 14 and " and " in question.lower():
+        return True
+    return False
+
+
+def strip_section_ids(text):
+    """Remove any internal section IDs (e.g. leave_policy#2) that leaked into prose."""
+    if not text:
+        return ""
+    cleaned = _WRAPPED_SECTION_ID_PATTERN.sub("", text)
+    cleaned = _BARE_SECTION_ID_PATTERN.sub("", cleaned)
+    lines = []
+    for line in cleaned.splitlines():
+        line = re.sub(r"[ \t]{2,}", " ", line)
+        line = re.sub(r"\(\s*\)|\[\s*\]", "", line)
+        line = re.sub(r"[ \t]+([.,;:!?])", r"\1", line)
+        lines.append(line.strip(" \t"))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def choose_top_k(question, default_k=TOP_K, broad_k=BROAD_TOP_K):
+    """Return a larger retrieval window for broad questions, default_k otherwise."""
+    return broad_k if is_broad_question(question) else default_k
 
 
 class PolicyAnswer(BaseModel):
@@ -147,8 +219,21 @@ def generate_answer(question, hits, client, user=None):
             "answer specifically for this employee.\n\n"
         )
 
+    if is_broad_question(question):
+        style_block = (
+            "Response style: Provide a detailed, well-structured answer using short "
+            "bullet points or grouped headings covering all relevant retrieved sections. "
+            "Include every supporting section ID in cited_ids.\n\n"
+        )
+    else:
+        style_block = (
+            "Response style: Keep the answer concise and direct (1-3 sentences), "
+            "stating only the relevant conditions.\n\n"
+        )
+
     prompt = (
         f"{profile_block}"
+        f"{style_block}"
         f"Policy sections:\n\n{format_context(hits)}\n\n"
         f"Question: {question}"
     )
@@ -170,16 +255,18 @@ def generate_answer(question, hits, client, user=None):
     return PolicyAnswer.model_validate_json(response.text)
 
 
-def answer_question(question, k=TOP_K, client=None, user=None):
+def answer_question(question, k=None, client=None, user=None):
     """Retrieve matching policy sections and return a grounded answer with citations."""
     require_api_key()
+
+    effective_k = choose_top_k(question) if k is None else k
 
     # None means unfiltered full access (used by evaluation and HR admin).
     allowed_ids = get_allowed_ids(user) if user is not None else None
     if allowed_ids is None:
-        hits = call_with_retry(search, question, k=k)
+        hits = call_with_retry(search, question, k=effective_k)
     else:
-        hits = call_with_retry(search, question, k=k, allowed_ids=allowed_ids)
+        hits = call_with_retry(search, question, k=effective_k, allowed_ids=allowed_ids)
         # Defense in depth: never let restricted sections reach Gemini or citations.
         allowed_set = set(allowed_ids)
         hits = [hit for hit in hits if hit["id"] in allowed_set]
@@ -203,7 +290,7 @@ def answer_question(question, k=TOP_K, client=None, user=None):
         return {"answer": NOT_FOUND_MESSAGE, "citations": [], "sources": [], "found": False}
 
     return {
-        "answer": parsed.answer.strip(),
+        "answer": strip_section_ids(parsed.answer),
         "citations": citations,
         "sources": sources,
         "found": True,
@@ -282,6 +369,11 @@ def main():
         evaluate(
             questions_path="eval/extra_questions.json",
             output_path="eval/extra_results.csv",
+        )
+    elif sys.argv[1] == "--eval-open":
+        evaluate(
+            questions_path="eval/open_ended_questions.json",
+            output_path="eval/open_ended_results.csv",
         )
     else:
         question = " ".join(sys.argv[1:])
