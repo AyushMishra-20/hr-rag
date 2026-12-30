@@ -1,5 +1,9 @@
 # HR Policy Assistant (RAG + Employee Data)
 
+
+Live: https://hr-rag-kfrslqsegvkhq8ge6aeytz.streamlit.app/
+
+
 A retrieval-augmented generation (RAG) and structured-query assistant for the fictional **Nimbus Tech Pvt. Ltd.** HR policies and employee database. Employees ask policy, personal record, salary, leave balance, or promotion-eligibility questions through a Streamlit chat interface (or policy questions via CLI) and receive grounded answers with verified document, section, and page citations.
 
 **All company names, policies, employees, salaries, users, and logs in this project are fictional demo data.**
