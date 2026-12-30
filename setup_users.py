@@ -9,6 +9,7 @@ from auth import DEFAULT_USERS_PATH, hash_password
 
 DEMO_PROFILES = {
     "probation_emp": {
+        "employee_id": "EMP021",
         "display_name": "Full-time Employee (Probation)",
         "type": "full_time",
         "grade": "G3",
@@ -16,6 +17,7 @@ DEMO_PROFILES = {
         "role": "employee",
     },
     "g4_emp": {
+        "employee_id": "EMP006",
         "display_name": "Confirmed G4 Employee",
         "type": "full_time",
         "grade": "G4",
@@ -23,6 +25,7 @@ DEMO_PROFILES = {
         "role": "employee",
     },
     "g6_emp": {
+        "employee_id": "EMP002",
         "display_name": "Confirmed G6 Employee",
         "type": "full_time",
         "grade": "G6",
@@ -30,6 +33,7 @@ DEMO_PROFILES = {
         "role": "employee",
     },
     "intern": {
+        "employee_id": "EMP027",
         "display_name": "Intern",
         "type": "intern",
         "grade": None,
@@ -37,6 +41,7 @@ DEMO_PROFILES = {
         "role": "employee",
     },
     "hr_admin": {
+        "employee_id": "EMP001",
         "display_name": "HR Admin",
         "type": "full_time",
         "grade": "G7",

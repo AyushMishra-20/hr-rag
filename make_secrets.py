@@ -29,6 +29,7 @@ def format_secrets_toml(users, max_questions=10):
         lines.extend([
             "",
             f"[users.{username}]",
+            f"employee_id = {_toml_str(record.get('employee_id'))}",
             f"display_name = {_toml_str(record['display_name'])}",
             f"type = {_toml_str(record['type'])}",
             f"grade = {_toml_str(record.get('grade'))}",

@@ -10,6 +10,15 @@ DEFAULT_USERS_PATH = os.path.join(BASE_DIR, "users.json")
 DEFAULT_RULES_PATH = os.path.join(BASE_DIR, "access_rules.json")
 PBKDF2_ITERATIONS = 200_000
 
+# Backwards-compatible mapping so existing users.json / st.secrets link cleanly to hr_data.db.
+DEFAULT_DEMO_EMPLOYEE_IDS = {
+    "hr_admin": "EMP001",
+    "g6_emp": "EMP002",
+    "g4_emp": "EMP006",
+    "probation_emp": "EMP021",
+    "intern": "EMP027",
+}
+
 
 def hash_password(password, salt=None):
     """Hash a password with PBKDF2-HMAC-SHA256 and a random per-user salt."""
@@ -34,12 +43,19 @@ def verify_password(password, salt_hex, expected_hash_hex):
     return hmac.compare_digest(actual_hash, expected_hash_hex)
 
 
-def normalize_user_record(record):
+def normalize_user_record(record, username=None):
     """Normalize TOML/JSON user fields (empty or 'none' grade becomes None)."""
     normalized = dict(record)
     grade = normalized.get("grade")
     if grade is None or (isinstance(grade, str) and grade.strip().lower() in ("", "none", "null")):
         normalized["grade"] = None
+    emp_id = normalized.get("employee_id")
+    if isinstance(emp_id, str) and not emp_id.strip():
+        emp_id = None
+    if not emp_id and username in DEFAULT_DEMO_EMPLOYEE_IDS:
+        emp_id = DEFAULT_DEMO_EMPLOYEE_IDS[username]
+    if emp_id:
+        normalized["employee_id"] = emp_id
     return normalized
 
 
@@ -47,16 +63,16 @@ def load_users(path=DEFAULT_USERS_PATH, fallback_users=None):
     """Load demo users from users.json, falling back to secrets only if file is absent."""
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
-            return {u: normalize_user_record(rec) for u, rec in json.load(f).items()}
+            return {u: normalize_user_record(rec, username=u) for u, rec in json.load(f).items()}
     if fallback_users is not None:
-        return {u: normalize_user_record(rec) for u, rec in fallback_users.items()}
+        return {u: normalize_user_record(rec, username=u) for u, rec in fallback_users.items()}
     raise FileNotFoundError(f"Users file not found: {path}")
 
 
 def sanitize_user(username, record):
     """Return user profile fields only (never salt or password_hash)."""
-    normalized = normalize_user_record(record)
-    return {
+    normalized = normalize_user_record(record, username=username)
+    profile = {
         "username": username,
         "display_name": normalized["display_name"],
         "type": normalized["type"],
@@ -64,6 +80,9 @@ def sanitize_user(username, record):
         "status": normalized["status"],
         "role": normalized.get("role", "employee"),
     }
+    if normalized.get("employee_id"):
+        profile["employee_id"] = normalized["employee_id"]
+    return profile
 
 
 def authenticate(username, password, path=DEFAULT_USERS_PATH, fallback_users=None):

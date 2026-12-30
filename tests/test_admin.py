@@ -338,19 +338,20 @@ class TestLogsAndGitignore(unittest.TestCase):
             self.assertEqual(ua[0]["question"], "What is the dental insurance limit?")
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
-    @patch("app.answer_question")
-    def test_ask_assistant_logs_not_found_but_not_api_errors(self, mock_answer):
+    @patch("app.route_and_answer")
+    def test_ask_assistant_logs_not_found_but_not_api_errors(self, mock_route):
         with tempfile.TemporaryDirectory() as tmpdir:
             log_dir = os.path.join(tmpdir, "logs")
-            mock_answer.return_value = {
+            mock_route.return_value = {
                 "answer": answer.NOT_FOUND_MESSAGE,
                 "citations": [],
                 "sources": [],
                 "found": False,
+                "contains_employee_data": False,
             }
             app.ask_assistant("What is dental cover?", [], client=MagicMock(), user=NON_ADMINS[1], log_dir=log_dir)
 
-            mock_answer.side_effect = answer.ServiceUnavailableError("Gemini API error (503).")
+            mock_route.side_effect = answer.ServiceUnavailableError("Gemini API error (503).")
             app.ask_assistant("Can I work from home?", [], client=MagicMock(), user=NON_ADMINS[1], log_dir=log_dir)
 
             unanswered = admin.read_unanswered(HR_ADMIN, log_dir=log_dir)

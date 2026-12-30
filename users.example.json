@@ -1,5 +1,6 @@
 {
   "probation_emp": {
+    "employee_id": "EMP021",
     "display_name": "Full-time Employee (Probation)",
     "type": "full_time",
     "grade": "G3",
@@ -9,6 +10,7 @@
     "password_hash": ""
   },
   "g4_emp": {
+    "employee_id": "EMP006",
     "display_name": "Confirmed G4 Employee",
     "type": "full_time",
     "grade": "G4",
@@ -18,6 +20,7 @@
     "password_hash": ""
   },
   "g6_emp": {
+    "employee_id": "EMP002",
     "display_name": "Confirmed G6 Employee",
     "type": "full_time",
     "grade": "G6",
@@ -27,6 +30,7 @@
     "password_hash": ""
   },
   "intern": {
+    "employee_id": "EMP027",
     "display_name": "Intern",
     "type": "intern",
     "grade": null,
@@ -36,6 +40,7 @@
     "password_hash": ""
   },
   "hr_admin": {
+    "employee_id": "EMP001",
     "display_name": "HR Admin",
     "type": "full_time",
     "grade": "G7",

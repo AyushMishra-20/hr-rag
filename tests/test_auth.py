@@ -306,20 +306,24 @@ class TestSessionChatReset(unittest.TestCase):
         self.assertEqual(state["messages"], [])
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
-    @patch("app.answer_question")
-    def test_ask_assistant_forwards_user_profile(self, mock_answer):
-        mock_answer.return_value = {
+    @patch("app.route_and_answer")
+    def test_ask_assistant_forwards_user_profile(self, mock_route):
+        mock_route.return_value = {
             "answer": "Only with written approval from the department head.",
             "citations": ["Wfh Policy, section 1, page 1"],
             "sources": [],
             "found": True,
+            "contains_employee_data": False,
         }
         client = MagicMock()
 
         app.ask_assistant("Can I work from home?", [], client=client, user=USERS["intern"])
 
-        mock_answer.assert_called_once_with(
-            "Can I work from home?", client=client, user=USERS["intern"]
+        mock_route.assert_called_once_with(
+            "Can I work from home?",
+            user=USERS["intern"],
+            client=client,
+            db_path=app.DEFAULT_DB_PATH,
         )
 
 

@@ -4,3 +4,4 @@ __pycache__/
 users.json
 logs/
 .streamlit/secrets.toml
+hr_data.db

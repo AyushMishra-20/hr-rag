@@ -216,8 +216,8 @@ class TestStartupIndexAndHostedGuards(unittest.TestCase):
                 )
 
     @patch.dict(os.environ, {"GEMINI_API_KEY": "test-dummy-value"})
-    @patch("app.answer_question")
-    def test_session_question_limit_blocks_when_reached(self, mock_answer):
+    @patch("app.route_and_answer")
+    def test_session_question_limit_blocks_when_reached(self, mock_route):
         reply = app.ask_assistant(
             "How many casual leaves?",
             [],
@@ -229,14 +229,15 @@ class TestStartupIndexAndHostedGuards(unittest.TestCase):
         )
         self.assertEqual(reply["role"], "error")
         self.assertIn("limit reached", reply["content"].lower())
-        mock_answer.assert_not_called()
+        mock_route.assert_not_called()
 
         # When max_questions is None (local default), calls proceed normally.
-        mock_answer.return_value = {
+        mock_route.return_value = {
             "answer": "12 days.",
             "citations": ["Leave Policy, section 2, page 1"],
             "sources": [],
             "found": True,
+            "contains_employee_data": False,
         }
         ok = app.ask_assistant(
             "How many casual leaves?",

@@ -32,8 +32,11 @@ from auth import (
     format_user_profile,
     normalize_user_record,
 )
+from router import route_and_answer
+from seed_employees import DEFAULT_DB_PATH, ensure_db_ready
 
 DEFAULT_HOSTED_MAX_QUESTIONS = 10
+REDACTED_FEEDBACK_TEXT = "[redacted: employee data]"
 
 SUGGESTED_QUESTIONS = [
     "How many casual leaves do full-time employees get in a year?",
@@ -118,7 +121,7 @@ def get_secrets_users(secrets):
     if not raw_users:
         return None
     return {
-        username: normalize_user_record(dict(record))
+        username: normalize_user_record(dict(record), username=username)
         for username, record in raw_users.items()
     }
 
@@ -217,6 +220,27 @@ def logout_user(session_state):
     reset_chat(session_state)
 
 
+def safe_log_feedback(user, message, rating, log_dir=DEFAULT_LOG_DIR):
+    """Log feedback while ensuring employee records and salaries are never written to disk."""
+    if message.get("contains_employee_data"):
+        return log_feedback(
+            user=user,
+            question=REDACTED_FEEDBACK_TEXT,
+            answer=REDACTED_FEEDBACK_TEXT,
+            citations=[],
+            rating=rating,
+            log_dir=log_dir,
+        )
+    return log_feedback(
+        user=user,
+        question=message.get("question", ""),
+        answer=message["content"],
+        citations=message.get("citations", []),
+        rating=rating,
+        log_dir=log_dir,
+    )
+
+
 def ask_assistant(
     question,
     history,
@@ -225,6 +249,7 @@ def ask_assistant(
     log_dir=DEFAULT_LOG_DIR,
     max_questions=None,
     question_count=0,
+    db_path=DEFAULT_DB_PATH,
 ):
     """Handle one chat turn and return either an assistant message or an error message."""
     if max_questions is not None and question_count >= max_questions:
@@ -248,12 +273,19 @@ def ask_assistant(
         if user is None:
             result = answer_question(standalone_question, client=client)
         else:
-            result = answer_question(standalone_question, client=client, user=user)
+            result = route_and_answer(
+                standalone_question,
+                user=user,
+                client=client,
+                db_path=db_path,
+            )
     except ServiceUnavailableError as err:
         return {"role": "error", "content": str(err)}
 
-    # Log genuine unanswered policy questions (never API errors).
-    if not result["found"] and log_dir is not None:
+    contains_employee_data = bool(result.get("contains_employee_data"))
+
+    # Log genuine unanswered policy questions (never API errors or employee/salary data).
+    if not result["found"] and not contains_employee_data and log_dir is not None:
         log_unanswered(
             user=user,
             question=question,
@@ -268,6 +300,7 @@ def ask_assistant(
         "sources": result.get("sources", []),
         "found": result["found"],
         "question": question,
+        "contains_employee_data": contains_employee_data,
     }
     if standalone_question.strip().lower() != question.strip().lower():
         message["standalone_question"] = standalone_question
@@ -309,23 +342,11 @@ def _render_message(st, message, index=0, user=None):
         else:
             col_up, col_down, _ = st.columns([1, 1, 10])
             if col_up.button("👍", key=f"fb_up_{index}", help="Helpful"):
-                log_feedback(
-                    user=user,
-                    question=message.get("question", ""),
-                    answer=message["content"],
-                    citations=message.get("citations", []),
-                    rating="up",
-                )
+                safe_log_feedback(user=user, message=message, rating="up")
                 message["feedback"] = "up"
                 st.rerun()
             if col_down.button("👎", key=f"fb_down_{index}", help="Not helpful"):
-                log_feedback(
-                    user=user,
-                    question=message.get("question", ""),
-                    answer=message["content"],
-                    citations=message.get("citations", []),
-                    rating="down",
-                )
+                safe_log_feedback(user=user, message=message, rating="down")
                 message["feedback"] = "down"
                 st.rerun()
 
@@ -575,6 +596,16 @@ def main():
         _render_login(st, secrets_users=secrets_users)
         return
 
+    # Ensure SQLite employee database exists on startup (e.g. fresh hosted deploy).
+    @st.cache_resource(show_spinner="Initializing employee database...")
+    def _init_employee_db():
+        return ensure_db_ready()
+
+    try:
+        _init_employee_db()
+    except Exception as exc:
+        st.error(f"Could not initialize the employee database: {exc}")
+
     # Build ChromaDB index on startup only if missing/empty and an API key is configured.
     if has_api_key():
         @st.cache_resource(show_spinner="Building search index for first run...")
@@ -589,7 +620,8 @@ def main():
     with st.sidebar:
         st.subheader("Signed in as")
         st.markdown(f"**{current_user['display_name']}** (`{current_user['username']}`)")
-        st.caption(f"{format_user_profile(current_user)}, role={current_user['role']}")
+        emp_id_label = f", id={current_user['employee_id']}" if current_user.get("employee_id") else ""
+        st.caption(f"{format_user_profile(current_user)}{emp_id_label}, role={current_user['role']}")
         if max_questions is not None:
             st.caption(f"Questions used: {st.session_state.question_count} / {max_questions}")
 
