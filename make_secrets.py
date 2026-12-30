@@ -7,7 +7,7 @@ Usage:
 """
 import json
 import os
-from auth import DEFAULT_USERS_PATH, load_users
+from auth import DEFAULT_DEMO_EMPLOYEE_IDS, DEFAULT_USERS_PATH, load_users
 
 
 def _toml_str(value):
@@ -26,10 +26,11 @@ def format_secrets_toml(users, max_questions=10):
 
     for username in sorted(users.keys()):
         record = users[username]
+        emp_id = record.get("employee_id") or DEFAULT_DEMO_EMPLOYEE_IDS.get(username)
         lines.extend([
             "",
             f"[users.{username}]",
-            f"employee_id = {_toml_str(record.get('employee_id'))}",
+            f"employee_id = {_toml_str(emp_id)}",
             f"display_name = {_toml_str(record['display_name'])}",
             f"type = {_toml_str(record['type'])}",
             f"grade = {_toml_str(record.get('grade'))}",

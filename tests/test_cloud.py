@@ -125,6 +125,7 @@ class TestSecretsAndAuthFallback(unittest.TestCase):
         salt, digest = auth.hash_password("demo-secret")
         users = {
             "intern": {
+                "employee_id": "EMP027",
                 "display_name": "Intern",
                 "type": "intern",
                 "grade": None,
@@ -132,7 +133,17 @@ class TestSecretsAndAuthFallback(unittest.TestCase):
                 "role": "employee",
                 "salt": salt,
                 "password_hash": digest,
-            }
+            },
+            # Omit employee_id to verify fallback from DEFAULT_DEMO_EMPLOYEE_IDS.
+            "hr_admin": {
+                "display_name": "HR Admin",
+                "type": "full_time",
+                "grade": "G7",
+                "status": "confirmed",
+                "role": "hr_admin",
+                "salt": salt,
+                "password_hash": digest,
+            },
         }
 
         with patch.dict(os.environ, {"GEMINI_API_KEY": "real-live-key-do-not-print"}):
@@ -143,8 +154,10 @@ class TestSecretsAndAuthFallback(unittest.TestCase):
         parsed = tomllib.loads(toml_text)
         self.assertTrue(parsed["HOSTED_DEMO"])
         self.assertEqual(parsed["MAX_QUESTIONS_PER_SESSION"], 10)
+        self.assertEqual(parsed["users"]["intern"]["employee_id"], "EMP027")
         self.assertEqual(parsed["users"]["intern"]["grade"], "")
         self.assertEqual(parsed["users"]["intern"]["password_hash"], digest)
+        self.assertEqual(parsed["users"]["hr_admin"]["employee_id"], "EMP001")
 
     def test_gitignore_excludes_streamlit_secrets(self):
         gitignore_path = os.path.join(auth.BASE_DIR, ".gitignore")
