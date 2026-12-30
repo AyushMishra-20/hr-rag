@@ -2,7 +2,19 @@
 import os
 import chromadb
 
-CHROMA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chroma_db")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ENV_PATH = os.path.join(BASE_DIR, ".env")
+CHROMA_DIR = os.path.join(BASE_DIR, "chroma_db")
+
+
+def load_env(dotenv_path=ENV_PATH):
+    """Load variables from .env without overriding existing environment variables."""
+    from dotenv import load_dotenv
+    return load_dotenv(dotenv_path=dotenv_path, override=False)
+
+
+# Load .env before reading GEMINI_API_KEY; shell env vars still take precedence.
+load_env()
 USE_GEMINI = bool(os.getenv("GEMINI_API_KEY"))
 MODEL = "gemini-embedding-2"
 

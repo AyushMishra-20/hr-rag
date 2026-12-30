@@ -90,7 +90,7 @@ def require_api_key():
     if not os.getenv("GEMINI_API_KEY"):
         raise SystemExit(
             "GEMINI_API_KEY is not set. "
-            'Set it first (PowerShell: $env:GEMINI_API_KEY="your-key").'
+            'Add it to .env or set it in your shell (PowerShell: $env:GEMINI_API_KEY="your-key").'
         )
 
 

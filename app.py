@@ -43,8 +43,8 @@ SUGGESTED_QUESTIONS = [
 ]
 
 MISSING_KEY_MESSAGE = (
-    "GEMINI_API_KEY is not set. Set it in your terminal before running Streamlit "
-    '(PowerShell: `$env:GEMINI_API_KEY="your-key"`).'
+    "GEMINI_API_KEY is not set. Add it to `.env`, set it in your terminal "
+    '(PowerShell: `$env:GEMINI_API_KEY="your-key"`), or configure Streamlit secrets.'
 )
 
 # Keep only the most recent few messages when rewriting follow-ups.
@@ -615,7 +615,7 @@ def main():
             st.rerun()
         st.divider()
         st.caption(
-            "Reads `GEMINI_API_KEY` from your environment or Streamlit secrets. "
+            "Reads `GEMINI_API_KEY` from your environment, `.env`, or Streamlit secrets. "
             "Keys are never stored, displayed, or logged."
         )
 

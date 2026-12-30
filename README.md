@@ -99,7 +99,7 @@ python -m venv .venv
 # 2. Install requirements
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 3. Set GEMINI_API_KEY (a .env file is NOT loaded automatically)
+# 3. Set GEMINI_API_KEY (or copy .env.example to .env and fill in your key)
 $env:GEMINI_API_KEY="your-gemini-api-key"
 
 # 4. Ingest the policy PDFs in data/ into ChromaDB (uses hr_gemini when key is set)
@@ -296,4 +296,4 @@ Gitignored local/runtime files: `chroma_db/`, `users.json`, `logs/`, `.env`, `.s
 - **Hosted files may not persist**: Streamlit Community Cloud uses an ephemeral filesystem, so `chroma_db/` is rebuilt from committed `data/*.pdf` on fresh container startup, and runtime logs (`logs/`) or any in-app edits will not persist across restarts or redeploys.
 - **The per-session question limit can be reset**: `question_count` is stored in `st.session_state`, so clicking **Clear chat** keeps the count, but refreshing the page or opening a new browser session resets it.
 - **Follow-up rewriting can add extra context**: even with structured `RewriteDecision`, `ThinkingLevel.LOW`, and anti-narrowing instructions, LLM-based rewriting is probabilistic and may occasionally carry over unwanted phrasing from recent conversation history.
-- **Environment variable handling**: `.env` files are not loaded automatically; set `GEMINI_API_KEY` in the shell locally or in Streamlit secrets when deployed.
+- **Environment variable handling**: `common.py` loads `.env` via `python-dotenv` with `override=False` before reading `GEMINI_API_KEY`. Precedence is: existing environment variable > `.env` > Streamlit Secrets.
