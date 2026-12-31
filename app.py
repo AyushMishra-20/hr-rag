@@ -32,6 +32,7 @@ from auth import (
     format_user_profile,
     normalize_user_record,
 )
+from employee_db import apply_salary_change, list_salary_audit
 from router import route_and_answer
 from seed_employees import DEFAULT_DB_PATH, ensure_db_ready
 
@@ -198,10 +199,62 @@ def rewrite_question(question, history, client=None):
     return decision.question.strip()
 
 
+def clear_pending_salary_change(session_state):
+    """Expire any unconfirmed salary-change preview."""
+    session_state.pop("pending_salary_change", None)
+
+
+def confirm_salary_change(session_state, user, hosted_demo=None, db_path=DEFAULT_DB_PATH):
+    """Consume and execute a pending salary change once via explicit button click."""
+    pending = session_state.pop("pending_salary_change", None)
+    if not pending:
+        return {
+            "role": "error",
+            "content": "No pending salary change to confirm (it may have already been used or expired).",
+        }
+    try:
+        applied = apply_salary_change(
+            user, pending, hosted_demo=hosted_demo, db_path=db_path
+        )
+    except (PermissionError, ValueError, RuntimeError) as err:
+        return {"role": "error", "content": str(err)}
+
+    diff = applied["difference"]
+    sign = "+" if diff >= 0 else "-"
+    return {
+        "role": "assistant",
+        "content": (
+            f"Salary updated for **{applied['name']}** ({applied['employee_id']}, {applied['department']}): "
+            f"INR {applied['old_salary']:,} → **INR {applied['new_salary']:,}** / month "
+            f"({sign}INR {abs(diff):,}). Recorded in the salary audit log."
+        ),
+        "citations": [],
+        "sources": [],
+        "found": True,
+        "question": "",
+        "contains_employee_data": True,
+    }
+
+
+def cancel_salary_change(session_state):
+    """Cancel and expire any pending salary change without touching the database."""
+    clear_pending_salary_change(session_state)
+    return {
+        "role": "assistant",
+        "content": "Salary change cancelled. No changes were made.",
+        "citations": [],
+        "sources": [],
+        "found": True,
+        "question": "",
+        "contains_employee_data": True,
+    }
+
+
 def reset_chat(session_state):
-    """Clear conversation history and any queued starter question."""
+    """Clear conversation history, queued starter question, and pending salary change."""
     session_state["messages"] = []
     session_state.pop("pending_question", None)
+    clear_pending_salary_change(session_state)
 
 
 def set_logged_in_user(session_state, user):
@@ -250,8 +303,14 @@ def ask_assistant(
     max_questions=None,
     question_count=0,
     db_path=DEFAULT_DB_PATH,
+    hosted_demo=None,
+    session_state=None,
 ):
     """Handle one chat turn and return either an assistant message or an error message."""
+    # Any new typed message expires an earlier unconfirmed salary-change preview.
+    if session_state is not None:
+        clear_pending_salary_change(session_state)
+
     if max_questions is not None and question_count >= max_questions:
         return {
             "role": "error",
@@ -272,17 +331,27 @@ def ask_assistant(
         standalone_question = rewrite_question(question, history, client=client)
         if user is None:
             result = answer_question(standalone_question, client=client)
-        else:
+        elif hosted_demo is None:
             result = route_and_answer(
                 standalone_question,
                 user=user,
                 client=client,
                 db_path=db_path,
             )
+        else:
+            result = route_and_answer(
+                standalone_question,
+                user=user,
+                client=client,
+                db_path=db_path,
+                hosted_demo=hosted_demo,
+            )
     except ServiceUnavailableError as err:
         return {"role": "error", "content": str(err)}
 
     contains_employee_data = bool(result.get("contains_employee_data"))
+    if session_state is not None and result.get("pending_salary_change"):
+        session_state["pending_salary_change"] = result["pending_salary_change"]
 
     # Log genuine unanswered policy questions (never API errors or employee/salary data).
     if not result["found"] and not contains_employee_data and log_dir is not None:
@@ -302,6 +371,8 @@ def ask_assistant(
         "question": question,
         "contains_employee_data": contains_employee_data,
     }
+    if result.get("pending_salary_change"):
+        message["pending_salary_change"] = result["pending_salary_change"]
     if standalone_question.strip().lower() != question.strip().lower():
         message["standalone_question"] = standalone_question
     return message
@@ -391,8 +462,8 @@ def _render_admin_page(st, current_user, hosted_demo=False):
         return
 
     st.subheader("HR Admin Console")
-    tab_policies, tab_rules, tab_logs = st.tabs(
-        ["Policies & Re-index", "Access Rules", "Feedback & Unanswered"]
+    tab_policies, tab_rules, tab_logs, tab_audit = st.tabs(
+        ["Policies & Re-index", "Access Rules", "Feedback & Unanswered", "Salary Audit"]
     )
 
     with tab_policies:
@@ -572,6 +643,22 @@ def _render_admin_page(st, current_user, hosted_demo=False):
         else:
             st.info("No unanswered questions logged yet.")
 
+    with tab_audit:
+        if hosted_demo:
+            st.info("Hosted demo mode: salary changes are disabled.")
+        audit_rows = list_salary_audit(current_user)
+        if audit_rows:
+            for row in audit_rows:
+                diff = row["difference"]
+                sign = "+" if diff >= 0 else "-"
+                st.markdown(
+                    f"- **{row['employee_name']}** (`{row['employee_id']}`): "
+                    f"INR {row['old_salary']:,} → INR {row['new_salary']:,} "
+                    f"({sign}INR {abs(diff):,}) — by `{row['changed_by']}` at `{row['changed_at']}`"
+                )
+        else:
+            st.info("No confirmed salary changes recorded yet.")
+
 
 def main():
     import streamlit as st
@@ -662,6 +749,39 @@ def main():
     for index, msg in enumerate(st.session_state.messages):
         _render_message(st, msg, index=index, user=current_user)
 
+    # Explicit confirmation controls for a pending HR-admin salary change.
+    pending_salary = st.session_state.get("pending_salary_change")
+    if pending_salary and current_user.get("role") == "hr_admin" and not hosted_demo:
+        diff = pending_salary["difference"]
+        sign = "+" if diff >= 0 else "-"
+        with st.container(border=True):
+            st.warning("Confirm salary change (nothing has been updated yet)")
+            st.markdown(
+                f"**{pending_salary['name']}** (`{pending_salary['employee_id']}`, {pending_salary['department']})\n\n"
+                f"INR {pending_salary['current_salary']:,} → **INR {pending_salary['new_salary']:,}** / month "
+                f"({sign}INR {abs(diff):,})"
+            )
+            col_ok, col_cancel = st.columns(2)
+            if col_ok.button(
+                "Confirm",
+                key=f"confirm_salary_{pending_salary['confirmation_id']}",
+                type="primary",
+                use_container_width=True,
+            ):
+                outcome = confirm_salary_change(
+                    st.session_state, current_user, hosted_demo=hosted_demo
+                )
+                st.session_state.messages.append(outcome)
+                st.rerun()
+            if col_cancel.button(
+                "Cancel",
+                key=f"cancel_salary_{pending_salary['confirmation_id']}",
+                use_container_width=True,
+            ):
+                outcome = cancel_salary_change(st.session_state)
+                st.session_state.messages.append(outcome)
+                st.rerun()
+
     # Show suggested starter questions when the conversation is empty.
     if not st.session_state.messages:
         st.markdown("**Try asking:**")
@@ -686,6 +806,8 @@ def main():
                 user=current_user,
                 max_questions=max_questions,
                 question_count=st.session_state.question_count,
+                hosted_demo=hosted_demo,
+                session_state=st.session_state,
             )
 
         st.session_state.messages.append({"role": "user", "content": prompt})

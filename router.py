@@ -13,11 +13,11 @@ from answer import (
     call_with_retry,
     strip_section_ids,
 )
-from employee_db import run_employee_query
+from employee_db import preview_salary_change, run_employee_query
 from seed_employees import DEFAULT_DB_PATH
 
 ROUTER_INSTRUCTION = (
-    "Classify the user's question into one of three routes:\n"
+    "Classify the user's question into one of four routes:\n"
     '- "policy": general HR policy rules only (leave allowances, WFH policy, attendance, '
     "promotion rules, grade definitions, code of conduct, or uncovered policies like "
     "health insurance/notice period).\n"
@@ -27,6 +27,8 @@ ROUTER_INSTRUCTION = (
     '- "both": questions that need BOTH the employee record AND HR policy rules '
     '(for example: "Am I eligible for promotion?", "Can I work from home?", '
     '"How much earned leave can I carry forward and what is my current balance?").\n'
+    '- "salary_change": requests to change, update, raise, increase, reduce, or set an '
+    "employee's monthly salary (fill salary_change with only the values requested).\n"
     "When route is 'employee_data' or 'both', pick ONE fixed tool in employee_tool:\n"
     "- my_record: when asking about the logged-in user's own record/salary/leave/rating.\n"
     "- lookup_employee: when asking about a specific employee by employee_id (e.g. EMP002) or name.\n"
@@ -40,6 +42,12 @@ ROUTER_INSTRUCTION = (
     "'how many'. Use count_employees or list_employees only when the question asks "
     "for the number or names of people.\n"
     "- For promotion eligibility questions, ALWAYS use route='both' and tool='promotion_eligibility'.\n"
+    "- For route='salary_change', ONLY extract employee_id/name and one of new_salary, "
+    "amount_change (positive for raise, negative for cut), or percent_change (positive "
+    "for increase, negative for decrease). NEVER calculate the new salary yourself. "
+    "Leave missing or ambiguous values as null.\n"
+    '- Typed confirmations such as "yes", "confirm", "ok", or "go ahead" must NEVER '
+    "execute a salary change; classify them as route='policy'.\n"
     "- NEVER write SQL.\n"
     "- Permissions are enforced by the backend; still pick lookup_employee / salary_totals / "
     "list_employees / count_employees accurately so the backend can allow or deny it."
@@ -86,10 +94,20 @@ class EmployeeToolCall(BaseModel):
     limit: Optional[int] = None
 
 
+class SalaryChangeRequest(BaseModel):
+    """Extracted salary-change request (never executes directly; Python computes amounts)."""
+    employee_id: Optional[str] = None
+    name: Optional[str] = None
+    new_salary: Optional[float] = None
+    amount_change: Optional[float] = None
+    percent_change: Optional[float] = None
+
+
 class RouteDecision(BaseModel):
     """Structured routing decision for a single user question."""
-    route: Literal["policy", "employee_data", "both"]
+    route: Literal["policy", "employee_data", "both", "salary_change"]
     employee_tool: Optional[EmployeeToolCall] = None
+    salary_change: Optional[SalaryChangeRequest] = None
 
 
 def _call_router_model(question, client):
@@ -206,13 +224,81 @@ def route_question(question, client):
     return call_with_retry(_call_router_model, question, client)
 
 
-def route_and_answer(question, user, client=None, db_path=DEFAULT_DB_PATH):
-    """Route question to policies, authorized SQLite employee data, or both."""
+def format_salary_preview(preview):
+    """Format a deterministic Python salary-change preview for explicit UI confirmation."""
+    diff = preview["difference"]
+    sign = "+" if diff >= 0 else "-"
+    return (
+        "Please review this salary change preview. **No change has been made yet.**\n"
+        f"- **Name:** {preview['name']}\n"
+        f"- **Employee ID:** {preview['employee_id']}\n"
+        f"- **Department:** {preview['department']}\n"
+        f"- **Current salary:** INR {preview['current_salary']:,} / month\n"
+        f"- **New salary:** INR {preview['new_salary']:,} / month\n"
+        f"- **Difference:** {sign}INR {abs(diff):,} / month\n\n"
+        "Click **Confirm** or **Cancel** below. Typing \"yes\" will not apply this change."
+    )
+
+
+def route_and_answer(question, user, client=None, db_path=DEFAULT_DB_PATH, hosted_demo=None):
+    """Route question to policies, authorized SQLite employee data, both, or salary preview."""
     if client is None:
         from google import genai
         client = genai.Client()
 
     decision = route_question(question, client)
+
+    if decision.route == "salary_change":
+        req = decision.salary_change or SalaryChangeRequest()
+        try:
+            preview = preview_salary_change(
+                user,
+                employee_id=req.employee_id,
+                name=req.name,
+                new_salary=req.new_salary,
+                amount_change=req.amount_change,
+                percent_change=req.percent_change,
+                hosted_demo=hosted_demo,
+                db_path=db_path,
+            )
+        except PermissionError as err:
+            return {
+                "answer": str(err),
+                "citations": [],
+                "sources": [],
+                "found": True,
+                "route": "salary_change",
+                "contains_employee_data": True,
+                "pending_salary_change": None,
+            }
+
+        if preview["status"] == "preview":
+            return {
+                "answer": format_salary_preview(preview),
+                "citations": [],
+                "sources": [],
+                "found": True,
+                "route": "salary_change",
+                "contains_employee_data": True,
+                "pending_salary_change": preview,
+            }
+
+        msg = preview["message"]
+        if preview.get("candidates"):
+            lines = [
+                f"- {c['name']} ({c['employee_id']}, {c['department']}, {c['grade']})"
+                for c in preview["candidates"]
+            ]
+            msg = msg + "\n" + "\n".join(lines)
+        return {
+            "answer": msg,
+            "citations": [],
+            "sources": [],
+            "found": True,
+            "route": "salary_change",
+            "contains_employee_data": True,
+            "pending_salary_change": None,
+        }
 
     if decision.route == "policy":
         result = answer_question(question, client=client, user=user)

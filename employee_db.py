@@ -5,8 +5,11 @@ authenticated server-side `user` dict, never an ID or role supplied by a prompt 
 """
 from contextlib import closing, contextmanager
 import datetime
+import math
+import secrets
 import sqlite3
-from seed_employees import DEFAULT_DB_PATH
+from admin import is_hosted_demo
+from seed_employees import DEFAULT_DB_PATH, SCHEMA_SQL
 
 BASE_SELECT = """
 SELECT
@@ -55,6 +58,12 @@ def _require_user(user):
 def _require_hr_admin(user, action="view company-wide employee data"):
     if not _is_hr_admin(user):
         raise PermissionError(f"HR admin access required to {action}.")
+
+
+def _require_salary_changes_enabled(hosted_demo=None):
+    active = is_hosted_demo() if hosted_demo is None else bool(hosted_demo)
+    if active:
+        raise PermissionError("Salary changes are disabled in hosted demo mode.")
 
 
 def _build_filters(department=None, grade=None, emp_type=None, status=None):
@@ -319,6 +328,195 @@ def check_promotion_eligibility(
             "guarantee_note": guarantee_note,
         })
     return results
+
+
+def preview_salary_change(
+    user,
+    employee_id=None,
+    name=None,
+    new_salary=None,
+    amount_change=None,
+    percent_change=None,
+    hosted_demo=None,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Validate and preview a salary change without modifying the database (HR admin only)."""
+    _require_hr_admin(user, action="change salaries")
+    _require_salary_changes_enabled(hosted_demo)
+
+    if not employee_id and not name:
+        return {
+            "status": "needs_clarification",
+            "message": "Please specify which employee's salary you want to change (by employee ID or name).",
+        }
+
+    matches = lookup_employee(user, employee_id=employee_id, name=name, db_path=db_path)
+    if not matches:
+        return {"status": "not_found", "message": "No matching employee was found."}
+    if len(matches) > 1:
+        candidates = [
+            {
+                "employee_id": m["employee_id"],
+                "name": m["name"],
+                "department": m["department"],
+                "grade": m["grade"] or "N/A",
+            }
+            for m in matches
+        ]
+        return {
+            "status": "needs_clarification",
+            "message": "Multiple employees match that name. Please specify the exact employee ID.",
+            "candidates": candidates,
+        }
+
+    specs = [v for v in (new_salary, amount_change, percent_change) if v is not None]
+    emp = matches[0]
+    if len(specs) == 0:
+        return {
+            "status": "needs_clarification",
+            "message": (
+                f"Please specify the new salary, a fixed amount change, or a percentage "
+                f"change for {emp['name']} ({emp['employee_id']})."
+            ),
+        }
+    if len(specs) > 1:
+        return {
+            "status": "needs_clarification",
+            "message": "Please provide only one of: a new salary, an amount change, or a percentage change.",
+        }
+
+    current_salary = int(emp["monthly_salary"])
+    try:
+        raw_value = float(specs[0])
+    except (TypeError, ValueError):
+        return {"status": "invalid", "message": "Salary amount must be a valid number."}
+    if not math.isfinite(raw_value):
+        return {"status": "invalid", "message": "Salary amount must be a finite number."}
+
+    if new_salary is not None:
+        calculated = round(raw_value)
+    elif amount_change is not None:
+        calculated = current_salary + round(raw_value)
+    else:
+        calculated = round(current_salary * (1.0 + raw_value / 100.0))
+
+    if calculated <= 0:
+        return {"status": "invalid", "message": "New salary must be greater than zero."}
+    if calculated == current_salary:
+        return {
+            "status": "invalid",
+            "message": (
+                f"The calculated salary for {emp['name']} ({emp['employee_id']}) is unchanged "
+                f"at INR {current_salary:,} per month."
+            ),
+        }
+
+    return {
+        "status": "preview",
+        "confirmation_id": secrets.token_urlsafe(16),
+        "employee_id": emp["employee_id"],
+        "name": emp["name"],
+        "department": emp["department"],
+        "current_salary": current_salary,
+        "new_salary": int(calculated),
+        "difference": int(calculated - current_salary),
+        "requested_by": user.get("username", ""),
+    }
+
+
+def apply_salary_change(user, pending_change, hosted_demo=None, db_path=DEFAULT_DB_PATH):
+    """Apply a previously previewed salary change atomically after explicit confirmation."""
+    _require_hr_admin(user, action="confirm salary changes")
+    _require_salary_changes_enabled(hosted_demo)
+
+    if not isinstance(pending_change, dict) or not pending_change.get("confirmation_id"):
+        raise ValueError("No valid pending salary change to confirm.")
+    if pending_change.get("requested_by") != user.get("username"):
+        raise PermissionError("You can only confirm a salary change you requested.")
+
+    emp_id = pending_change.get("employee_id")
+    old_salary = int(pending_change["current_salary"])
+    new_salary = int(pending_change["new_salary"])
+    confirmation_id = pending_change["confirmation_id"]
+    if not emp_id or new_salary <= 0 or old_salary <= 0:
+        raise ValueError("New salary must be greater than zero.")
+    difference = new_salary - old_salary
+    changed_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    changed_by = user["username"]
+
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing_audit = conn.execute(
+                "SELECT 1 FROM salary_audit WHERE confirmation_id = ?",
+                (confirmation_id,),
+            ).fetchone()
+            if existing_audit:
+                raise RuntimeError("This salary change confirmation has already been used.")
+
+            cursor = conn.execute(
+                "UPDATE employees SET monthly_salary = ? WHERE employee_id = ? AND monthly_salary = ?",
+                (new_salary, emp_id, old_salary),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Salary changed since the preview was created. Please request a new preview."
+                )
+
+            emp_row = conn.execute(
+                "SELECT name, department FROM employees WHERE employee_id = ?",
+                (emp_id,),
+            ).fetchone()
+            emp_name = emp_row[0] if emp_row else pending_change.get("name", emp_id)
+            department = emp_row[1] if emp_row else pending_change.get("department", "")
+
+            conn.execute(
+                """
+                INSERT INTO salary_audit (
+                    confirmation_id, employee_id, employee_name,
+                    changed_by, changed_at, old_salary, new_salary, difference
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (confirmation_id, emp_id, emp_name, changed_by, changed_at, old_salary, new_salary, difference),
+            )
+            conn.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            conn.execute("ROLLBACK")
+            raise RuntimeError("This salary change confirmation has already been used.") from exc
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+    return {
+        "employee_id": emp_id,
+        "name": emp_name,
+        "department": department,
+        "old_salary": old_salary,
+        "new_salary": new_salary,
+        "difference": difference,
+        "changed_by": changed_by,
+        "changed_at": changed_at,
+    }
+
+
+def list_salary_audit(user, limit=50, db_path=DEFAULT_DB_PATH):
+    """Return salary change audit entries newest-first (HR admin only)."""
+    _require_hr_admin(user, action="view salary change audit history")
+    safe_limit = max(1, min(int(limit or 50), 200))
+    with _connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        rows = conn.execute(
+            """
+            SELECT audit_id, employee_id, employee_name, changed_by,
+                   changed_at, old_salary, new_salary, difference
+            FROM salary_audit
+            ORDER BY audit_id DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+    return [_row_to_dict(r) for r in rows]
 
 
 def run_employee_query(user, tool_call, db_path=DEFAULT_DB_PATH):

@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS employees (
         OR (earned_leave_taken = 0 AND earned_leave_balance = 0 AND performance_rating IS NULL)
     )
 );
+
+CREATE TABLE IF NOT EXISTS salary_audit (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    confirmation_id TEXT NOT NULL UNIQUE,
+    employee_id TEXT NOT NULL REFERENCES employees(employee_id),
+    employee_name TEXT NOT NULL,
+    changed_by TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    old_salary INTEGER NOT NULL,
+    new_salary INTEGER NOT NULL,
+    difference INTEGER NOT NULL
+);
 """
 
 # 30 fictional employees consistent with Leave Policy, Grade Policy, and Promotion Policy
@@ -76,7 +88,7 @@ EMPLOYEES = [
     ("EMP010", "Siddharth Joshi", "Engineering", "G3", "full_time", "confirmed", "2024-09-02", "2024-09-02", 0, "EMP004", 8, 4, 4, 6, 6, 12, 0, 0, 4.1, 74000),
     ("EMP011", "Neha Verma", "Engineering", "G3", "full_time", "confirmed", "2025-01-15", "2025-01-15", 0, "EMP004", 5, 7, 3, 7, 4, 11, 0, 0, 3.8, 72000),
     ("EMP012", "Rahul Bansal", "Finance", "G3", "full_time", "confirmed", "2024-10-14", "2024-10-14", 0, "EMP005", 4, 8, 1, 9, 5, 13, 0, 0, 4.3, 70000),
-    ("EMP013", "Pooja Patel", "Sales", "G3", "full_time", "confirmed", "2025-02-01", "2025-02-01", 1, "EMP008", 6, 6, 2, 8, 3, 12, 0, 0, 3.6, 68000),
+    ("EMP013", "Sneha Iyer", "Sales", "G3", "full_time", "confirmed", "2025-02-01", "2025-02-01", 1, "EMP008", 6, 6, 2, 8, 3, 12, 0, 0, 3.6, 68000),
     ("EMP014", "Aditya Singh", "Product", "G3", "full_time", "confirmed", "2024-12-01", "2024-12-01", 0, "EMP003", 7, 5, 3, 7, 6, 10, 0, 0, 4.0, 75000),
     # G2 (Senior Associate)
     ("EMP015", "Kavya Reddy", "HR", "G2", "full_time", "confirmed", "2025-03-10", "2025-03-10", 0, "EMP009", 4, 8, 2, 8, 4, 8, 0, 0, 3.9, 52000),
@@ -109,11 +121,14 @@ def seed_employees(db_path=DEFAULT_DB_PATH, reset=False):
     with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         if reset:
+            # Drop child table first so foreign key checks remain enabled cleanly.
+            conn.execute("DROP TABLE IF EXISTS salary_audit;")
             conn.execute("DROP TABLE IF EXISTS employees;")
         conn.executescript(SCHEMA_SQL)
+        insert_verb = "INSERT OR REPLACE" if reset else "INSERT OR IGNORE"
         conn.executemany(
-            """
-            INSERT OR REPLACE INTO employees (
+            f"""
+            {insert_verb} INTO employees (
                 employee_id, name, department, grade, type, status, joining_date,
                 grade_since, on_pip, manager_id,
                 casual_leave_taken, casual_leave_balance,
@@ -147,6 +162,8 @@ def ensure_db_ready(db_path=DEFAULT_DB_PATH):
                     if not REQUIRED_COLUMNS.issubset(cols):
                         needs_reset = True
                     else:
+                        # Ensure auxiliary tables (e.g. salary_audit) exist without wiping data.
+                        conn.executescript(SCHEMA_SQL)
                         count = conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
                         if count > 0:
                             return {"seeded": False, "employee_count": count}
